@@ -1,0 +1,4864 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { apiFetch } from './lib/apiBase';
+import { AudioLines, Lock, Mic, MicOff, Monitor, MonitorOff, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { Sidebar } from './components/Sidebar';
+import { Header } from './components/Header';
+import { ChatView } from './components/ChatView';
+import { LiveVoiceView, type VoiceHudState } from './components/LiveVoiceView';
+import { LockScreenOverlay } from './components/LockScreenOverlay';
+import { JarvisCore } from './components/JarvisCore';
+import { TasksNotesView } from './components/TasksNotesView';
+import { MemoryPersonaView } from './components/MemoryPersonaView';
+import { CallsView, sanitizeTel } from './components/CallsView';
+import { CallScreenOverlay } from './components/CallScreenOverlay';
+import { GoogleWorkspaceView } from './components/GoogleWorkspaceView';
+import { ConnectedAppsView } from './components/ConnectedAppsView';
+import { SmartHomeView } from './components/SmartHomeView';
+import { VisionView } from './components/VisionView';
+import { LocationView } from './components/LocationView';
+import { PermissionsView } from './components/PermissionsView';
+import { PermissionPromptDialog } from './components/PermissionPromptDialog';
+import { ScreenControlOverlay } from './components/ScreenControlOverlay';
+import { AppLaunchOverlay } from './components/AppLaunchOverlay';
+import {
+  GoogleConfirmDialog,
+  type PendingGoogleAction,
+} from './components/GoogleConfirmDialog';
+import { OfflineIndicator } from './components/PWAStatus';
+import { usePersistentState } from './hooks/usePersistentState';
+import { useScreenShare } from './hooks/useScreenShare';
+import {
+  buildAppLaunchUrl,
+  buildMapsUrl,
+  buildMediaUrl,
+  buildNativeProtocolUrl,
+  buildSmsUrl,
+  buildWhatsAppUrl,
+  DEFAULT_CONNECTED_APPS,
+  findConnectedApp,
+  isDirectProtocolUrl,
+  mergeDefaultConnectedApps,
+  normalizePhoneForWhatsApp,
+  resolveContactByTarget,
+  shareViaSystemSheet,
+  triggerAppAnchor,
+} from './lib/appConnector';
+import {
+  DEFAULT_EXTERNAL_BRIDGE_CONFIG,
+  dispatchExternalBridgeCommand,
+  testExternalBridgeConnection,
+  type ExternalCommandPayload,
+} from './lib/externalBridge';
+import {
+  clearCachedAccessToken,
+  getAccessToken,
+  googleSignIn,
+  initAuth,
+  logoutGoogle,
+} from './lib/googleAuth';
+import {
+  fetchGoogleContacts,
+  type ImportedContactInput,
+} from './lib/googleContacts';
+import {
+  completeGoogleTask,
+  createCalendarEvent,
+  createGoogleTask,
+  fetchGoogleTasks,
+  fetchRecentEmails,
+  fetchUpcomingCalendarEvents,
+  sendGmailMessage,
+  type GoogleCalendarEvent,
+  type GoogleEmailSummary,
+  type GoogleTaskEntry,
+  type GoogleWorkspaceSnapshot,
+} from './lib/googleWorkspace';
+import {
+  applySmartDeviceCommandLocal,
+  buildSampleSmartDevices,
+  buildSampleSmartRoutines,
+  dispatchIotBridgeCommand,
+  findSmartDeviceByTarget,
+  findSmartRoutineByName,
+  type SmartCommandAction,
+} from './lib/iotProtocols';
+import {
+  DEFAULT_SYSTEM_PERMISSIONS,
+  mapToolToPermission,
+  mergeDefaultPermissions,
+  queryBrowserHardwarePermissions,
+} from './lib/permissions';
+import {
+  collectVisibleScreenElements,
+  executeDomScreenAction,
+} from './lib/screenOperator';
+import {
+  buildWhereAmISummary,
+  detectFullCurrentLocation,
+  distanceMeters,
+  fetchNearbyPlaces,
+  reverseGeocodeLocation,
+} from './lib/locationService';
+import {
+  applyClientSelfRepairs,
+  clearJarvisIncidents,
+  fetchServerHealth,
+  getJarvisIncidents,
+  recordJarvisIncident,
+  requestAiSelfDiagnosis,
+  runClientDiagnostics,
+  subscribeSelfHealIncidents,
+} from './lib/selfHeal';
+import type {
+  AiRepairAdvice,
+  Attachment,
+  BrowserPermissionState,
+  CallLogItem,
+  ChatMessage,
+  ConnectedAppConfig,
+  ContactItem,
+  Conversation,
+  DiagnosticCheckItem,
+  ExternalBridgeConfig,
+  ExternalBridgeSecrets,
+  GeneratedImageItem,
+  GeneratedSongItem,
+  GroundingSource,
+  ImageAspectRatio,
+  LanguageMode,
+  LocationSnapshot,
+  MemoryItem,
+  NoteItem,
+  PendingAppLaunch,
+  PendingPermissionPrompt,
+  PermissionAccessLevel,
+  PermissionAuditEntry,
+  PhotoItem,
+  ScreenTargetHint,
+  SelfHealIncident,
+  SelfHealRepairActionId,
+  SelfHealRunReport,
+  ServerHealthSnapshot,
+  SmartDevice,
+  SmartHubConfig,
+  SmartHubSecrets,
+  SmartRoutine,
+  SmartRoutineAction,
+  SystemPermissionId,
+  SystemPermissionPolicy,
+  TaskItem,
+  ThinkingMode,
+  ToneMode,
+  ToolAction,
+  UserProfile,
+  ViewMode,
+  VisionAnalysisMode,
+  VisionScanResult,
+  VoiceName,
+} from './types/assistant';
+
+const DEFAULT_PROFILE: UserProfile = {
+  userName: '',
+  addressAs: 'Sir',
+  assistantName: 'Jarvis',
+  bio: '',
+  languageMode: 'auto',
+  toneMode: 'jarvis',
+  customInstructions: '',
+  voiceName: 'Charon',
+  autoSpeak: false,
+  alwaysActive: true,
+  lockScreenMode: true,
+  lockScreenAlerts: false,
+  voiceLockEnabled: false,
+  ownerVoicePrint: null,
+};
+
+function makeThreadTitle(text: string): string {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return 'New Conversation';
+  return clean.length > 44 ? `${clean.slice(0, 44)}…` : clean;
+}
+
+export default function App() {
+  const [theme, setTheme] = usePersistentState<'light' | 'dark'>(
+    'jarvis_theme_v2',
+    'dark'
+  );
+  const [profile, setProfile] = usePersistentState<UserProfile>(
+    'jarvis_profile_v2',
+    DEFAULT_PROFILE
+  );
+  const [memories, setMemories] = usePersistentState<MemoryItem[]>(
+    'saathi_memories',
+    []
+  );
+  const [tasks, setTasks] = usePersistentState<TaskItem[]>('saathi_tasks', []);
+  const [notes, setNotes] = usePersistentState<NoteItem[]>('saathi_notes', []);
+  const [conversations, setConversations] = usePersistentState<Conversation[]>(
+    'saathi_conversations',
+    []
+  );
+  const [contacts, setContacts] = usePersistentState<ContactItem[]>(
+    'jarvis_contacts_v1',
+    []
+  );
+  const [callLogs, setCallLogs] = usePersistentState<CallLogItem[]>(
+    'jarvis_call_logs_v1',
+    []
+  );
+  const [storedApps, setStoredApps] = usePersistentState<ConnectedAppConfig[]>(
+    'jarvis_connected_apps_v1',
+    DEFAULT_CONNECTED_APPS
+  );
+  const connectedApps = React.useMemo(
+    () => mergeDefaultConnectedApps(storedApps),
+    [storedApps]
+  );
+
+  const [smartDevices, setSmartDevices] = usePersistentState<SmartDevice[]>(
+    'jarvis_smart_devices_v1',
+    []
+  );
+  const [smartRoutines, setSmartRoutines] = usePersistentState<SmartRoutine[]>(
+    'jarvis_smart_routines_v1',
+    []
+  );
+  const [smartHubConfig, setSmartHubConfig] = usePersistentState<SmartHubConfig>(
+    'jarvis_iot_hub_v1',
+    {
+      haUrl: '',
+      mqttBrokerUrl: '',
+      mqttUsername: '',
+      mqttBaseTopic: 'jarvis/home',
+    }
+  );
+  // Keep hub tokens & MQTT passwords strictly in React memory state (never localStorage)
+  const [smartHubSecrets, setSmartHubSecrets] = useState<SmartHubSecrets>({
+    haToken: '',
+    mqttPassword: '',
+  });
+  const [externalBridgeConfig, setExternalBridgeConfig] =
+    usePersistentState<ExternalBridgeConfig>(
+      'jarvis_external_bridge_v1',
+      DEFAULT_EXTERNAL_BRIDGE_CONFIG
+    );
+  // Keep external bridge Bearer token & cloud pair secret strictly in React memory state (never localStorage)
+  const [externalBridgeSecrets, setExternalBridgeSecrets] =
+    useState<ExternalBridgeSecrets>({
+      authToken: '',
+    });
+  const [initialBridgePairCode, setInitialBridgePairCode] = useState<string | null>(
+    null
+  );
+
+  const [storedPermissions, setStoredPermissions] = usePersistentState<
+    SystemPermissionPolicy[]
+  >('jarvis_system_permissions_v1', DEFAULT_SYSTEM_PERMISSIONS);
+  const systemPermissions = React.useMemo(
+    () => mergeDefaultPermissions(storedPermissions),
+    [storedPermissions]
+  );
+  const [permissionAuditLog, setPermissionAuditLog] = usePersistentState<
+    PermissionAuditEntry[]
+  >('jarvis_permission_audit_v1', []);
+  const [visionScans, setVisionScans] = usePersistentState<VisionScanResult[]>(
+    'jarvis_vision_scans_v1',
+    []
+  );
+  const [browserPermissions, setBrowserPermissions] = useState<
+    Record<SystemPermissionId, BrowserPermissionState>
+  >({
+    camera: 'prompt',
+    microphone: 'prompt',
+    screen_control: 'prompt',
+    notifications: 'prompt',
+    geolocation: 'prompt',
+    bluetooth: 'prompt',
+    contacts_data: 'granted',
+    google_workspace: 'granted',
+    smart_home_iot: 'granted',
+    internal_app_control: 'granted',
+  });
+  const [pendingPermissionPrompt, setPendingPermissionPrompt] =
+    useState<PendingPermissionPrompt | null>(null);
+  const [pendingVisionTrigger, setPendingVisionTrigger] = useState<{
+    id: string;
+    mode: VisionAnalysisMode;
+    prompt?: string;
+    source?: 'camera' | 'screen';
+  } | null>(null);
+  const [screenTargetHint, setScreenTargetHint] =
+    useState<ScreenTargetHint | null>(null);
+  const screenHintTimerRef = useRef<number | null>(null);
+
+  const [activeView, setActiveView] = useState<ViewMode>('chat');
+  const [activeConversationId, setActiveConversationId] = useState<
+    string | null
+  >(() => conversations[0]?.id ?? null);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [lastCallDispatch, setLastCallDispatch] = useState<CallLogItem | null>(
+    null
+  );
+  const [pendingAppLaunch, setPendingAppLaunch] =
+    useState<PendingAppLaunch | null>(null);
+  const [googleUser, setGoogleUser] = useState<{
+    email: string;
+    displayName: string;
+  } | null>(null);
+  const [needsGoogleAuth, setNeedsGoogleAuth] = useState(true);
+  const [isSyncingContacts, setIsSyncingContacts] = useState(false);
+  const [contactSyncStatus, setContactSyncStatus] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const [googleEvents, setGoogleEvents] = useState<GoogleCalendarEvent[]>([]);
+  const [googleEmails, setGoogleEmails] = useState<GoogleEmailSummary[]>([]);
+  const [googleTasks, setGoogleTasks] = useState<GoogleTaskEntry[]>([]);
+  const [pendingGoogleAction, setPendingGoogleAction] =
+    useState<PendingGoogleAction | null>(null);
+  const [isApplyingGoogleAction, setIsApplyingGoogleAction] = useState(false);
+  const [voiceMuteTick, setVoiceMuteTick] = useState(0);
+  const [voiceActivateTick, setVoiceActivateTick] = useState(0);
+  const [lockScreenOpen, setLockScreenOpen] = useState(false);
+  const [voiceHudState, setVoiceHudState] = useState<VoiceHudState>({
+    status: 'idle',
+    isMuted: false,
+    micLevel: 0,
+    aiLevel: 0,
+    needsGesture: false,
+    isReconnecting: false,
+  });
+  const [permissionsSection, setPermissionsSection] = useState<
+    'permissions' | 'self_heal'
+  >('permissions');
+  const [selfHealIncidents, setSelfHealIncidents] = useState<SelfHealIncident[]>(
+    () => getJarvisIncidents()
+  );
+  const [diagnosticChecks, setDiagnosticChecks] = useState<DiagnosticCheckItem[]>([]);
+  const [serverHealth, setServerHealth] = useState<ServerHealthSnapshot | null>(null);
+  const [lastHealReport, setLastHealReport] = useState<SelfHealRunReport | null>(null);
+  const [aiRepairAdvice, setAiRepairAdvice] = useState<AiRepairAdvice | null>(null);
+  const [isHealing, setIsHealing] = useState(false);
+  const [isProbingServer, setIsProbingServer] = useState(false);
+  const [isAnalyzingAi, setIsAnalyzingAi] = useState(false);
+  const [currentLocation, setCurrentLocation] =
+    usePersistentState<LocationSnapshot | null>('jarvis_last_location_v1', null);
+  const [isLocating, setIsLocating] = useState(false);
+  const [isSearchingNearby, setIsSearchingNearby] = useState(false);
+  const [activeNearbyCategory, setActiveNearbyCategory] = useState<string | null>(
+    null
+  );
+  const [locationError, setLocationError] = useState<string | null>(null);
+  const [liveTrackingEnabled, setLiveTrackingEnabled] = useState(false);
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const currentLocationRef = useRef(currentLocation);
+  const lastGeocodeCoordsRef = useRef<{
+    lat: number;
+    lng: number;
+    at: number;
+  } | null>(null);
+  const smartDevicesRef = useRef(smartDevices);
+  const smartRoutinesRef = useRef(smartRoutines);
+  const smartHubConfigRef = useRef(smartHubConfig);
+  const smartHubSecretsRef = useRef(smartHubSecrets);
+  const externalBridgeConfigRef = useRef(externalBridgeConfig);
+  const externalBridgeSecretsRef = useRef(externalBridgeSecrets);
+  const systemPermissionsRef = useRef(systemPermissions);
+  const conversationsRef = useRef(conversations);
+  const activeConversationIdRef = useRef(activeConversationId);
+  const visionScansRef = useRef(visionScans);
+  const profileRef = useRef(profile);
+  const isGeneratingRef = useRef(isGenerating);
+  const voiceHudStateRef = useRef(voiceHudState);
+
+  useEffect(() => {
+    smartDevicesRef.current = smartDevices;
+  }, [smartDevices]);
+
+  useEffect(() => {
+    smartRoutinesRef.current = smartRoutines;
+  }, [smartRoutines]);
+
+  useEffect(() => {
+    smartHubConfigRef.current = smartHubConfig;
+  }, [smartHubConfig]);
+
+  useEffect(() => {
+    smartHubSecretsRef.current = smartHubSecrets;
+  }, [smartHubSecrets]);
+
+  useEffect(() => {
+    externalBridgeConfigRef.current = externalBridgeConfig;
+  }, [externalBridgeConfig]);
+
+  useEffect(() => {
+    externalBridgeSecretsRef.current = externalBridgeSecrets;
+  }, [externalBridgeSecrets]);
+
+  useEffect(() => {
+    systemPermissionsRef.current = systemPermissions;
+  }, [systemPermissions]);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    activeConversationIdRef.current = activeConversationId;
+  }, [activeConversationId]);
+
+  useEffect(() => {
+    visionScansRef.current = visionScans;
+  }, [visionScans]);
+
+  useEffect(() => {
+    profileRef.current = profile;
+  }, [profile]);
+
+  useEffect(() => {
+    isGeneratingRef.current = isGenerating;
+  }, [isGenerating]);
+
+  useEffect(() => {
+    voiceHudStateRef.current = voiceHudState;
+  }, [voiceHudState]);
+
+  useEffect(() => {
+    return subscribeSelfHealIncidents((list) => {
+      setSelfHealIncidents(list);
+    });
+  }, []);
+
+  // Reset stale cloud_pair state after full browser reload (ownerSecret is memory-only) and detect ?pair= query param
+  useEffect(() => {
+    const cfg = externalBridgeConfigRef.current;
+    if (
+      cfg.pairingMode === 'cloud_pair' &&
+      !externalBridgeSecretsRef.current.ownerSecret &&
+      (cfg.connected || cfg.pairId || cfg.pairCode)
+    ) {
+      setExternalBridgeConfig((prev) => ({
+        ...prev,
+        connected: false,
+        pairId: undefined,
+        pairCode: undefined,
+        pairedDeviceName: undefined,
+        pairedOs: undefined,
+        pairedAt: undefined,
+        lastStatus: 'Session reset on reload — click Pair Device or Enter Pair Code to reconnect.',
+      }));
+    }
+
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      const pairParam = url.searchParams.get('pair')?.trim();
+      if (pairParam && /^[A-Za-z0-9]{4,12}$/.test(pairParam)) {
+        setInitialBridgePairCode(pairParam);
+        setActiveView('apps');
+        url.searchParams.delete('pair');
+        window.history.replaceState({}, '', url.toString());
+      }
+    }
+    // Run once on initial mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const refreshBrowserHardwareStatus = useCallback(() => {
+    void queryBrowserHardwarePermissions().then((res) => {
+      setBrowserPermissions(res);
+    });
+  }, []);
+
+  useEffect(() => {
+    currentLocationRef.current = currentLocation;
+  }, [currentLocation]);
+
+  useEffect(() => {
+    refreshBrowserHardwareStatus();
+    return () => {
+      if (screenHintTimerRef.current) {
+        window.clearTimeout(screenHintTimerRef.current);
+      }
+    };
+  }, [refreshBrowserHardwareStatus]);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
+  useEffect(() => {
+    const unsubscribe = initAuth(
+      (user) => {
+        setGoogleUser({
+          email: user.email || '',
+          displayName: user.displayName || '',
+        });
+        setNeedsGoogleAuth(false);
+      },
+      (user) => {
+        setGoogleUser(
+          user
+            ? {
+                email: user.email || '',
+                displayName: user.displayName || '',
+              }
+            : null
+        );
+        setNeedsGoogleAuth(true);
+      }
+    );
+    return () => unsubscribe();
+  }, []);
+
+  const activeConversation =
+    conversations.find((c) => c.id === activeConversationId) ?? null;
+
+  const handleNewChat = () => {
+    if (isGenerating) {
+      abortControllerRef.current?.abort();
+      setIsGenerating(false);
+    }
+    setActiveConversationId(null);
+    setActiveView('chat');
+  };
+
+  const handleSelectConversation = (id: string) => {
+    setActiveConversationId(id);
+    setActiveView('chat');
+  };
+
+  const handleDeleteConversation = (id: string) => {
+    setConversations((prev) => prev.filter((c) => c.id !== id));
+    if (activeConversationId === id) {
+      setActiveConversationId(null);
+    }
+  };
+
+  const handleDeleteAllConversations = () => {
+    if (isGenerating) {
+      abortControllerRef.current?.abort();
+      setIsGenerating(false);
+    }
+    setConversations([]);
+    setActiveConversationId(null);
+  };
+
+  const hasVisibleChatPayload = (m: ChatMessage): boolean =>
+    Boolean(
+      m.content.trim() ||
+        m.location ||
+        (m.attachments && m.attachments.length > 0) ||
+        (m.photos && m.photos.length > 0) ||
+        (m.generatedImages && m.generatedImages.length > 0) ||
+        (m.generatedSongs && m.generatedSongs.length > 0)
+    );
+
+  const updateActiveConversationMessages = (
+    mapper: (messages: ChatMessage[]) => ChatMessage[]
+  ) => {
+    const targetId = activeConversationIdRef.current;
+    if (!targetId) return;
+    setConversations((prev) => {
+      const next: Conversation[] = [];
+      let clearedActive = false;
+      for (const conv of prev) {
+        if (conv.id !== targetId) {
+          next.push(conv);
+          continue;
+        }
+        const updatedMsgs = mapper(conv.messages).filter(hasVisibleChatPayload);
+        if (updatedMsgs.length === 0) {
+          clearedActive = true;
+        } else {
+          next.push({ ...conv, updatedAt: Date.now(), messages: updatedMsgs });
+        }
+      }
+      if (clearedActive) {
+        setActiveConversationId(null);
+      }
+      return next;
+    });
+  };
+
+  const handleDeleteMessage = (messageId: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.filter((m) => m.id !== messageId)
+    );
+  };
+
+  const handleDeleteAttachment = (messageId: string, attachmentId: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              attachments: m.attachments?.filter((a) => a.id !== attachmentId),
+            }
+          : m
+      )
+    );
+  };
+
+  const handleDeleteChatPhoto = (messageId: string, photoId: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              photos: m.photos?.filter((p) => p.id !== photoId),
+            }
+          : m
+      )
+    );
+  };
+
+  const handleDeleteAllPhotosInMessage = (messageId: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              photos: undefined,
+              photosError: undefined,
+              photosLoading: false,
+            }
+          : m
+      )
+    );
+  };
+
+  const handleDeleteGeneratedImage = (messageId: string, imageId: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              generatedImages: m.generatedImages?.filter((g) => g.id !== imageId),
+            }
+          : m
+      )
+    );
+  };
+
+  const handleDeleteGeneratedSong = (messageId: string, songId: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) =>
+        m.id === messageId
+          ? {
+              ...m,
+              generatedSongs: m.generatedSongs?.filter((s) => s.id !== songId),
+            }
+          : m
+      )
+    );
+  };
+
+  const handleDeleteAllMediaInActiveChat = () => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) => ({
+        ...m,
+        photos: undefined,
+        photosError: undefined,
+        photosLoading: false,
+        generatedImages: undefined,
+        generatedSongs: undefined,
+        attachments: m.attachments?.filter(
+          (a) => !a.mimeType.startsWith('image/') && !a.mimeType.startsWith('video/')
+        ),
+      }))
+    );
+  };
+
+  const handleDeleteVisionScan = (scanId: string) => {
+    setVisionScans((prev) => prev.filter((s) => s.id !== scanId));
+  };
+
+  const handleAddMemory = (fact: string, category: MemoryItem['category']) => {
+    setMemories((prev) => {
+      const exists = prev.some(
+        (m) => m.fact.toLowerCase() === fact.trim().toLowerCase()
+      );
+      if (exists) return prev;
+      return [
+        {
+          id: crypto.randomUUID(),
+          fact: fact.trim(),
+          category,
+          createdAt: Date.now(),
+        },
+        ...prev,
+      ];
+    });
+  };
+
+  const handleAddTask = (
+    title: string,
+    priority: TaskItem['priority'],
+    dueLabel?: string
+  ) => {
+    setTasks((prev) => [
+      {
+        id: crypto.randomUUID(),
+        title,
+        completed: false,
+        priority,
+        dueLabel,
+        createdAt: Date.now(),
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleCompleteTaskByTitle = (taskTitle: string): string => {
+    const query = taskTitle.toLowerCase().trim();
+    let matchedTitle = taskTitle;
+    setTasks((prev) => {
+      let updated = false;
+      return prev.map((t) => {
+        if (!updated && !t.completed && t.title.toLowerCase().includes(query)) {
+          updated = true;
+          matchedTitle = t.title;
+          return { ...t, completed: true };
+        }
+        return t;
+      });
+    });
+    return matchedTitle;
+  };
+
+  const handleAddNote = (title: string, content: string): string => {
+    const id = crypto.randomUUID();
+    setNotes((prev) => [
+      {
+        id,
+        title,
+        content,
+        updatedAt: Date.now(),
+      },
+      ...prev,
+    ]);
+    return id;
+  };
+
+  const handleUpdateNote = (id: string, title: string, content: string) => {
+    setNotes((prev) =>
+      prev.map((n) =>
+        n.id === id ? { ...n, title, content, updatedAt: Date.now() } : n
+      )
+    );
+  };
+
+  const triggerNativeDial = (phone: string) => {
+    const clean = sanitizeTel(phone);
+    if (!clean) return;
+    const anchor = document.createElement('a');
+    anchor.href = `tel:${clean}`;
+    anchor.style.display = 'none';
+    document.body.appendChild(anchor);
+    anchor.click();
+    document.body.removeChild(anchor);
+  };
+
+  const handleAddContact = (name: string, phone: string, relation: string) => {
+    setContacts((prev) => [
+      {
+        id: crypto.randomUUID(),
+        name,
+        phone,
+        relation,
+        source: 'manual',
+        createdAt: Date.now(),
+      },
+      ...prev,
+    ]);
+  };
+
+  const handleImportContactsBulk = (items: ImportedContactInput[]): number => {
+    let addedCount = 0;
+    setContacts((prev) => {
+      const seenPhones = new Set(prev.map((c) => sanitizeTel(c.phone)));
+      const next = [...prev];
+      const now = Date.now();
+
+      for (const item of items) {
+        const cleanPhone = sanitizeTel(item.phone);
+        if (!cleanPhone || seenPhones.has(cleanPhone)) continue;
+        seenPhones.add(cleanPhone);
+        addedCount += 1;
+        next.push({
+          id: crypto.randomUUID(),
+          name: item.name,
+          phone: item.phone,
+          relation: item.relation,
+          source: item.source,
+          createdAt: now,
+        });
+      }
+      return next;
+    });
+    setContactSyncStatus({
+      type: 'success',
+      message:
+        addedCount > 0
+          ? `Imported ${addedCount} new contact${addedCount === 1 ? '' : 's'} into Jarvis.`
+          : `All ${items.length} contacts are already synced.`,
+    });
+    return addedCount;
+  };
+
+  const syncWithGoogleToken = async (token: string) => {
+    setIsSyncingContacts(true);
+    setContactSyncStatus(null);
+    try {
+      const [contactsRes, eventsRes, emailsRes, tasksRes] =
+        await Promise.allSettled([
+          fetchGoogleContacts(token),
+          fetchUpcomingCalendarEvents(token),
+          fetchRecentEmails(token),
+          fetchGoogleTasks(token),
+        ]);
+
+      let importedNewCount = 0;
+      if (contactsRes.status === 'fulfilled') {
+        importedNewCount = handleImportContactsBulk(contactsRes.value);
+      }
+      if (eventsRes.status === 'fulfilled') {
+        setGoogleEvents(eventsRes.value);
+      }
+      if (emailsRes.status === 'fulfilled') {
+        setGoogleEmails(emailsRes.value);
+      }
+      if (tasksRes.status === 'fulfilled') {
+        setGoogleTasks(tasksRes.value);
+      }
+
+      const firstError = [contactsRes, eventsRes, emailsRes, tasksRes].find(
+        (r): r is PromiseRejectedResult => r.status === 'rejected'
+      );
+      if (
+        contactsRes.status === 'rejected' &&
+        eventsRes.status === 'rejected' &&
+        emailsRes.status === 'rejected' &&
+        tasksRes.status === 'rejected' &&
+        firstError
+      ) {
+        throw firstError.reason;
+      }
+
+      const counts: string[] = [];
+      if (eventsRes.status === 'fulfilled') {
+        counts.push(`${eventsRes.value.length} events`);
+      }
+      if (emailsRes.status === 'fulfilled') {
+        counts.push(`${emailsRes.value.length} emails`);
+      }
+      if (tasksRes.status === 'fulfilled') {
+        counts.push(`${tasksRes.value.length} tasks`);
+      }
+      if (contactsRes.status === 'fulfilled') {
+        counts.push(
+          importedNewCount > 0
+            ? `${importedNewCount} new contacts`
+            : `${contactsRes.value.length} contacts`
+        );
+      }
+      setContactSyncStatus({
+        type: 'success',
+        message: `Synced Google Workspace (${counts.join(', ')}).`,
+      });
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to sync Google Workspace.';
+      if (
+        msg.toLowerCase().includes('401') ||
+        msg.toLowerCase().includes('unauth') ||
+        msg.toLowerCase().includes('invalid')
+      ) {
+        clearCachedAccessToken();
+        setNeedsGoogleAuth(true);
+      }
+      setContactSyncStatus({ type: 'error', message: msg });
+    } finally {
+      setIsSyncingContacts(false);
+    }
+  };
+
+  const handleConnectGoogleContacts = async () => {
+    setIsSyncingContacts(true);
+    setContactSyncStatus(null);
+    try {
+      const { user, accessToken } = await googleSignIn();
+      setGoogleUser({
+        email: user.email || '',
+        displayName: user.displayName || '',
+      });
+      setNeedsGoogleAuth(false);
+      await syncWithGoogleToken(accessToken);
+    } catch (err) {
+      setIsSyncingContacts(false);
+      setContactSyncStatus({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Google sign-in was cancelled or blocked.',
+      });
+    }
+  };
+
+  const handleSyncGoogleContacts = async () => {
+    const token = getAccessToken();
+    if (!token) {
+      await handleConnectGoogleContacts();
+      return;
+    }
+    await syncWithGoogleToken(token);
+  };
+
+  const handleDisconnectGoogle = async () => {
+    await logoutGoogle();
+    setGoogleUser(null);
+    setNeedsGoogleAuth(true);
+    setGoogleEvents([]);
+    setGoogleEmails([]);
+    setGoogleTasks([]);
+    setContactSyncStatus(null);
+  };
+
+  const handleConfirmGoogleAction = async (action: PendingGoogleAction) => {
+    setIsApplyingGoogleAction(true);
+    try {
+      let token = getAccessToken();
+      if (!token) {
+        const signInResult = await googleSignIn();
+        token = signInResult.accessToken;
+        setGoogleUser({
+          email: signInResult.user.email || '',
+          displayName: signInResult.user.displayName || '',
+        });
+        setNeedsGoogleAuth(false);
+      }
+
+      if (action.kind === 'send_email') {
+        await sendGmailMessage(token, {
+          to: action.to,
+          subject: action.subject,
+          body: action.body,
+        });
+        setContactSyncStatus({
+          type: 'success',
+          message: `Email sent to ${action.to}.`,
+        });
+      } else if (action.kind === 'schedule_calendar_event') {
+        const created = await createCalendarEvent(token, {
+          summary: action.summary,
+          startIso: action.startIso,
+          endIso: action.endIso,
+          location: action.location,
+          description: action.description,
+        });
+        setGoogleEvents((prev) => [created, ...prev]);
+        setContactSyncStatus({
+          type: 'success',
+          message: `Scheduled event "${created.summary}" on Google Calendar.`,
+        });
+      } else if (action.kind === 'create_google_task') {
+        const created = await createGoogleTask(token, {
+          title: action.title,
+          notes: action.notes,
+          dueIso: action.dueIso,
+        });
+        setGoogleTasks((prev) => [created, ...prev]);
+        setContactSyncStatus({
+          type: 'success',
+          message: `Added "${created.title}" to Google Tasks.`,
+        });
+      } else if (action.kind === 'complete_google_task') {
+        await completeGoogleTask(token, action.taskId);
+        setGoogleTasks((prev) => prev.filter((t) => t.id !== action.taskId));
+        setContactSyncStatus({
+          type: 'success',
+          message: `Completed "${action.title}" in Google Tasks.`,
+        });
+      }
+      setPendingGoogleAction(null);
+    } catch (err) {
+      setContactSyncStatus({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Failed to update Google Workspace.',
+      });
+    } finally {
+      setIsApplyingGoogleAction(false);
+    }
+  };
+
+  const handlePlaceCall = (
+    contactName: string,
+    phone: string,
+    initiatedBy: 'manual' | 'jarvis' = 'manual',
+    skipAutoDial = false
+  ) => {
+    const clean = sanitizeTel(phone);
+    if (!clean) return;
+    const entry: CallLogItem = {
+      id: crypto.randomUUID(),
+      contactName,
+      phone: clean,
+      timestamp: Date.now(),
+      initiatedBy,
+    };
+    setCallLogs((prev) => [entry, ...prev].slice(0, 50));
+    setLastCallDispatch(entry);
+    if (!skipAutoDial) {
+      triggerNativeDial(clean);
+    }
+  };
+
+  const handleExecuteSmartDeviceCommand = (
+    deviceId: string,
+    action: SmartCommandAction,
+    value?: number,
+    colorHex?: string
+  ): string => {
+    const target = smartDevicesRef.current.find((d) => d.id === deviceId);
+    if (!target) return 'Smart device not found.';
+
+    const { updated, summary } = applySmartDeviceCommandLocal(
+      target,
+      action,
+      value,
+      colorHex
+    );
+
+    setSmartDevices((prev) =>
+      prev.map((d) => (d.id === deviceId ? updated : d))
+    );
+
+    if (target.protocol !== 'virtual' && target.protocol !== 'matter_ble') {
+      void dispatchIotBridgeCommand(
+        target,
+        smartHubConfigRef.current,
+        smartHubSecretsRef.current,
+        action,
+        value,
+        colorHex
+      ).then((res) => {
+        setSmartDevices((prev) =>
+          prev.map((d) =>
+            d.id === deviceId
+              ? { ...d, lastProtocolStatus: res.statusText }
+              : d
+          )
+        );
+      });
+    }
+
+    return summary;
+  };
+
+  const handleRunSmartRoutine = (
+    routineId: string,
+    triggeredByScheduler = false
+  ): string => {
+    const routine = smartRoutinesRef.current.find((r) => r.id === routineId);
+    if (!routine) return 'Routine not found.';
+
+    const stepSummaries: string[] = [];
+    for (const act of routine.actions) {
+      const resSummary = handleExecuteSmartDeviceCommand(
+        act.deviceId,
+        act.action,
+        act.value
+      );
+      stepSummaries.push(resSummary);
+    }
+
+    if (routine.playMediaQuery?.trim()) {
+      const mediaUrl = buildMediaUrl('youtube', routine.playMediaQuery.trim());
+      triggerAppAnchor(mediaUrl);
+      setPendingAppLaunch({
+        id: crypto.randomUUID(),
+        appId: 'youtube',
+        appName: 'YouTube',
+        actionLabel: `Routine Media: ${routine.name}`,
+        detail: routine.playMediaQuery.trim(),
+        url: mediaUrl,
+        category: 'media',
+        isDirectProtocol: false,
+        createdAt: Date.now(),
+      });
+    }
+
+    if (triggeredByScheduler) {
+      const now = new Date();
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      setSmartRoutines((prev) =>
+        prev.map((r) =>
+          r.id === routineId ? { ...r, lastTriggeredDate: todayKey } : r
+        )
+      );
+    }
+
+    if (routine.speakAnnouncement) {
+      return `Routine "${routine.name}" executed · ${routine.speakAnnouncement}`;
+    }
+    return stepSummaries.length > 0
+      ? `Routine "${routine.name}" · ${stepSummaries.join(', ')}`
+      : `Routine "${routine.name}" executed`;
+  };
+
+  // 30-second scheduler for Alexa-style daily clock routines (HH:MM)
+  useEffect(() => {
+    const checkSchedules = () => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+
+      for (const rt of smartRoutinesRef.current) {
+        if (
+          rt.enabled &&
+          rt.scheduleEnabled &&
+          rt.scheduleTime === hhmm &&
+          rt.lastTriggeredDate !== todayKey
+        ) {
+          handleRunSmartRoutine(rt.id, true);
+        }
+      }
+    };
+
+    const timer = window.setInterval(checkSchedules, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const recordPermissionAudit = useCallback(
+    (
+      permissionId: SystemPermissionId,
+      actor: PermissionAuditEntry['actor'],
+      action: string,
+      outcome: PermissionAuditEntry['outcome'],
+      detail: string
+    ) => {
+      const entry: PermissionAuditEntry = {
+        id: crypto.randomUUID(),
+        timestamp: Date.now(),
+        permissionId,
+        actor,
+        action,
+        outcome,
+        detail,
+      };
+      setPermissionAuditLog((prev) => [entry, ...prev].slice(0, 150));
+      if (outcome === 'allowed') {
+        setStoredPermissions((prev) =>
+          mergeDefaultPermissions(prev).map((p) =>
+            p.id === permissionId ? { ...p, lastAccessedAt: Date.now() } : p
+          )
+        );
+      }
+    },
+    [setPermissionAuditLog, setStoredPermissions]
+  );
+
+  const screenPolicyLevel: PermissionAccessLevel =
+    systemPermissions.find((p) => p.id === 'screen_control')?.accessLevel ||
+    'allow';
+
+  const handleScreenAudit = useCallback(
+    (action: string, outcome: 'allowed' | 'blocked', detail: string) => {
+      recordPermissionAudit('screen_control', 'user', action, outcome, detail);
+    },
+    [recordPermissionAudit]
+  );
+
+  const screenShare = useScreenShare({
+    permissionLevel: screenPolicyLevel,
+    onRecordAudit: handleScreenAudit,
+    onPermissionStateSync: refreshBrowserHardwareStatus,
+  });
+
+  const refreshCurrentLocation = useCallback(
+    async (opts?: {
+      nearbyCategory?: string;
+      silent?: boolean;
+    }): Promise<LocationSnapshot | null> => {
+      const geoPolicy = systemPermissionsRef.current.find(
+        (p) => p.id === 'geolocation'
+      );
+      if (geoPolicy?.accessLevel === 'deny') {
+        const msg =
+          'Location access is set to DENY in Jarvis Security settings.';
+        setLocationError(msg);
+        recordPermissionAudit(
+          'geolocation',
+          'user',
+          'get_current_location',
+          'blocked',
+          msg
+        );
+        return null;
+      }
+
+      if (!opts?.silent) {
+        setIsLocating(true);
+      }
+      setLocationError(null);
+      try {
+        const loc = await detectFullCurrentLocation({ highAccuracy: true });
+        lastGeocodeCoordsRef.current = {
+          lat: loc.lat,
+          lng: loc.lng,
+          at: Date.now(),
+        };
+
+        let finalLoc = loc;
+        if (opts?.nearbyCategory) {
+          setIsSearchingNearby(true);
+          setActiveNearbyCategory(opts.nearbyCategory);
+          try {
+            const nearbyPlaces = await fetchNearbyPlaces(
+              loc.lat,
+              loc.lng,
+              opts.nearbyCategory
+            );
+            finalLoc = { ...loc, nearbyPlaces };
+          } catch {
+            // Keep resolved location even if nearby fails
+          } finally {
+            setIsSearchingNearby(false);
+          }
+        } else if (currentLocationRef.current?.nearbyPlaces) {
+          finalLoc = {
+            ...loc,
+            nearbyPlaces: currentLocationRef.current.nearbyPlaces,
+          };
+        }
+
+        currentLocationRef.current = finalLoc;
+        setCurrentLocation(finalLoc);
+        refreshBrowserHardwareStatus();
+        recordPermissionAudit(
+          'geolocation',
+          'user',
+          'get_current_location',
+          'allowed',
+          finalLoc.shortLabel
+        );
+        return finalLoc;
+      } catch (err) {
+        const msg =
+          err instanceof Error ? err.message : 'Unable to fetch GPS location.';
+        setLocationError(msg);
+        refreshBrowserHardwareStatus();
+        return null;
+      } finally {
+        if (!opts?.silent) {
+          setIsLocating(false);
+        }
+      }
+    },
+    [recordPermissionAudit, refreshBrowserHardwareStatus, setCurrentLocation]
+  );
+
+  const handleSearchNearbyPlaces = useCallback(
+    async (category: string) => {
+      const geoPolicy = systemPermissionsRef.current.find(
+        (p) => p.id === 'geolocation'
+      );
+      if (geoPolicy?.accessLevel === 'deny') {
+        setLocationError(
+          'Location access is set to DENY in Jarvis Security settings.'
+        );
+        return;
+      }
+
+      setIsSearchingNearby(true);
+      setActiveNearbyCategory(category);
+      setLocationError(null);
+      try {
+        let baseLoc = currentLocationRef.current;
+        if (!baseLoc) {
+          baseLoc = await refreshCurrentLocation({ silent: true });
+        }
+        if (!baseLoc) return;
+        const places = await fetchNearbyPlaces(
+          baseLoc.lat,
+          baseLoc.lng,
+          category
+        );
+        const updated: LocationSnapshot = {
+          ...baseLoc,
+          nearbyPlaces: places,
+          updatedAt: Date.now(),
+        };
+        currentLocationRef.current = updated;
+        setCurrentLocation(updated);
+      } catch (err) {
+        setLocationError(
+          err instanceof Error ? err.message : 'Unable to search nearby places.'
+        );
+      } finally {
+        setIsSearchingNearby(false);
+      }
+    },
+    [refreshCurrentLocation, setCurrentLocation]
+  );
+
+  const handleShareLocation = useCallback((loc?: LocationSnapshot | null) => {
+    const target = loc || currentLocationRef.current;
+    if (!target) {
+      setLocationError('Pehle location detect karein, phir share karein.');
+      return;
+    }
+    const shareTitle = `My Location · ${target.shortLabel}`;
+    const shareText = `${target.formattedAddress}\nGPS: ${target.lat.toFixed(6)}, ${target.lng.toFixed(6)}\nMap: ${target.googleMapsUrl}`;
+    void shareViaSystemSheet({
+      title: shareTitle,
+      text: shareText,
+      url: target.googleMapsUrl,
+    });
+    setPendingAppLaunch({
+      id: crypto.randomUUID(),
+      appId: 'share',
+      appName: 'Share Location',
+      actionLabel: target.shortLabel,
+      detail: target.formattedAddress,
+      url: target.googleMapsUrl,
+      category: 'navigation',
+      shareTitle,
+      shareText,
+      createdAt: Date.now(),
+    });
+  }, []);
+
+  // Auto-locate when opening Location tab if needed
+  useEffect(() => {
+    if (activeView !== 'location') return;
+    const geoPolicy = systemPermissionsRef.current.find(
+      (p) => p.id === 'geolocation'
+    );
+    if (geoPolicy?.accessLevel !== 'allow') return;
+    const prev = currentLocationRef.current;
+    if (!prev || Date.now() - prev.updatedAt > 120_000) {
+      void refreshCurrentLocation({ silent: false });
+    }
+  }, [activeView, refreshCurrentLocation]);
+
+  // Continuous live GPS watchPosition when Live Tracking is ON
+  useEffect(() => {
+    if (!liveTrackingEnabled) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setLocationError('Geolocation is not supported in this browser.');
+      setLiveTrackingEnabled(false);
+      return;
+    }
+    const geoPolicy = systemPermissionsRef.current.find(
+      (p) => p.id === 'geolocation'
+    );
+    if (geoPolicy?.accessLevel === 'deny') {
+      setLiveTrackingEnabled(false);
+      return;
+    }
+
+    const watchId = navigator.geolocation.watchPosition(
+      async (pos) => {
+        const coords = {
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          accuracyMeters:
+            typeof pos.coords.accuracy === 'number'
+              ? Math.round(pos.coords.accuracy)
+              : null,
+          altitudeMeters:
+            typeof pos.coords.altitude === 'number'
+              ? Math.round(pos.coords.altitude)
+              : null,
+          speedMps:
+            typeof pos.coords.speed === 'number'
+              ? Math.round(pos.coords.speed * 10) / 10
+              : null,
+          headingDeg:
+            typeof pos.coords.heading === 'number'
+              ? Math.round(pos.coords.heading)
+              : null,
+          timestamp: pos.timestamp || Date.now(),
+        };
+
+        const last = lastGeocodeCoordsRef.current;
+        const movedMeters = last
+          ? distanceMeters(last.lat, last.lng, coords.lat, coords.lng)
+          : Infinity;
+        const ageMs = last ? Date.now() - last.at : Infinity;
+
+        if (!currentLocationRef.current || movedMeters > 60 || ageMs > 60_000) {
+          lastGeocodeCoordsRef.current = {
+            lat: coords.lat,
+            lng: coords.lng,
+            at: Date.now(),
+          };
+          const resolved = await reverseGeocodeLocation(coords);
+          const merged: LocationSnapshot = {
+            ...resolved,
+            nearbyPlaces: currentLocationRef.current?.nearbyPlaces,
+          };
+          currentLocationRef.current = merged;
+          setCurrentLocation(merged);
+        } else if (currentLocationRef.current) {
+          const updated: LocationSnapshot = {
+            ...currentLocationRef.current,
+            lat: coords.lat,
+            lng: coords.lng,
+            accuracyMeters: coords.accuracyMeters,
+            altitudeMeters: coords.altitudeMeters,
+            speedMps: coords.speedMps,
+            headingDeg: coords.headingDeg,
+            updatedAt: Date.now(),
+          };
+          currentLocationRef.current = updated;
+          setCurrentLocation(updated);
+        }
+      },
+      (err) => {
+        setLocationError(err.message || 'Live GPS tracking interrupted.');
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 3000,
+        timeout: 15000,
+      }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [liveTrackingEnabled, setCurrentLocation]);
+
+  const showScreenTargetHint = (
+    hint: ScreenTargetHint,
+    autoClearMs?: number
+  ) => {
+    if (screenHintTimerRef.current) {
+      window.clearTimeout(screenHintTimerRef.current);
+      screenHintTimerRef.current = null;
+    }
+    setScreenTargetHint(hint);
+    if (autoClearMs && autoClearMs > 0) {
+      screenHintTimerRef.current = window.setTimeout(() => {
+        setScreenTargetHint(null);
+        screenHintTimerRef.current = null;
+      }, autoClearMs);
+    }
+  };
+
+  const handleTestExternalBridge = async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    const res = await testExternalBridgeConnection(
+      externalBridgeConfigRef.current,
+      externalBridgeSecretsRef.current
+    );
+    setExternalBridgeConfig((prev) => ({
+      ...prev,
+      connected: res.ok,
+      lastPingAt: Date.now(),
+      lastStatus: res.message,
+    }));
+    return { ok: res.ok, message: res.message };
+  };
+
+  const handleDispatchExternalCommand = async (
+    command: ExternalCommandPayload
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await dispatchExternalBridgeCommand(
+      externalBridgeConfigRef.current,
+      externalBridgeSecretsRef.current,
+      command
+    );
+    setExternalBridgeConfig((prev) => ({
+      ...prev,
+      connected: res.ok,
+      lastPingAt: Date.now(),
+      lastStatus: res.message,
+    }));
+    recordPermissionAudit(
+      'screen_control',
+      'user',
+      `external:${command.action}`,
+      res.ok ? 'allowed' : 'blocked',
+      res.message
+    );
+    return { ok: res.ok, message: res.message };
+  };
+
+  const handleUpdatePermissionPolicy = (
+    id: SystemPermissionId,
+    updates: Partial<Pick<SystemPermissionPolicy, 'accessLevel' | 'requireVoiceLock'>>
+  ) => {
+    setStoredPermissions((prev) =>
+      mergeDefaultPermissions(prev).map((p) =>
+        p.id === id ? { ...p, ...updates } : p
+      )
+    );
+  };
+
+  const handleLockdownSensitive = () => {
+    setStoredPermissions((prev) =>
+      mergeDefaultPermissions(prev).map((p) => {
+        if (p.id === 'camera' || p.id === 'geolocation') {
+          return { ...p, accessLevel: 'deny', requireVoiceLock: true };
+        }
+        if (
+          p.id === 'smart_home_iot' ||
+          p.id === 'internal_app_control' ||
+          p.id === 'google_workspace' ||
+          p.id === 'screen_control'
+        ) {
+          return { ...p, accessLevel: 'ask', requireVoiceLock: true };
+        }
+        return p;
+      })
+    );
+    recordPermissionAudit(
+      'internal_app_control',
+      'user',
+      'lockdown_permissions',
+      'allowed',
+      'Camera/Location denied; Screen Control, Smart Home, Google & App Control set to Ask'
+    );
+  };
+
+  const handleExportWorkspaceSnapshot = () => {
+    const snapshot = {
+      exportedAt: new Date().toISOString(),
+      assistantName: profile.assistantName || 'Jarvis',
+      profile: {
+        ...profile,
+        ownerVoicePrint: profile.ownerVoicePrint ? '[BIOMETRIC_OMITTED]' : null,
+      },
+      memories,
+      tasks,
+      notes,
+      contacts,
+      connectedApps,
+      smartDevices,
+      smartRoutines,
+      systemPermissions: systemPermissionsRef.current,
+    };
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `jarvis-workspace-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    recordPermissionAudit(
+      'internal_app_control',
+      'user',
+      'export_workspace',
+      'allowed',
+      'Exported non-secret workspace snapshot JSON'
+    );
+  };
+
+  const runFullDiagnostics = useCallback(async (probeModels = false) => {
+    setIsProbingServer(true);
+    try {
+      const checks = runClientDiagnostics({
+        conversations: conversationsRef.current,
+        isGenerating: isGeneratingRef.current,
+        profile: profileRef.current,
+        systemPermissions: systemPermissionsRef.current,
+        externalBridge: externalBridgeConfigRef.current,
+        voiceStatus: voiceHudStateRef.current.status,
+        voiceError: voiceHudStateRef.current.error,
+      });
+      setDiagnosticChecks(checks);
+      const srv = await fetchServerHealth(probeModels);
+      setServerHealth(srv);
+      return { checks, serverHealth: srv };
+    } finally {
+      setIsProbingServer(false);
+    }
+  }, []);
+
+  const runRepairActions = useCallback(
+    async (actionIds: SelfHealRepairActionId[] | 'all', symptom?: string) => {
+      setIsHealing(true);
+      try {
+        if (actionIds === 'all' || actionIds.includes('clear_stuck_streams')) {
+          abortControllerRef.current?.abort();
+          setIsGenerating(false);
+        }
+
+        const res = await applyClientSelfRepairs(actionIds, {
+          getConversations: () => conversationsRef.current,
+          setConversations: (next) => setConversations(next),
+          getProfile: () => profileRef.current,
+          setProfile: (updater) => setProfile(updater),
+          getPermissions: () => systemPermissionsRef.current,
+          setPermissions: (next) => setStoredPermissions(next),
+          onResetVoiceSession: () => setVoiceActivateTick((t) => t + 1),
+          onTestExternalBridge: async () => {
+            const bridgeRes = await handleTestExternalBridge();
+            return bridgeRes.message;
+          },
+        });
+
+        const checks = runClientDiagnostics({
+          conversations: conversationsRef.current,
+          isGenerating: false,
+          profile: profileRef.current,
+          systemPermissions: systemPermissionsRef.current,
+          externalBridge: externalBridgeConfigRef.current,
+          voiceStatus: voiceHudStateRef.current.status,
+          voiceError: voiceHudStateRef.current.error,
+        });
+        setDiagnosticChecks(checks);
+
+        const srv = await fetchServerHealth(false);
+        setServerHealth(srv);
+
+        const hasFail = checks.some((c) => c.status === 'fail') || !srv.ok;
+        const hasWarn = checks.some((c) => c.status === 'warn');
+        const report: SelfHealRunReport = {
+          ranAt: Date.now(),
+          overallStatus: hasFail ? 'error' : hasWarn ? 'warning' : 'healthy',
+          checks,
+          actionsTaken: res.actionsTaken,
+          fixedCount: res.fixedCount,
+          serverHealth: srv,
+        };
+        setLastHealReport(report);
+
+        recordPermissionAudit(
+          'internal_app_control',
+          'user',
+          'self_heal_repair',
+          'allowed',
+          res.actionsTaken.length > 0
+            ? res.actionsTaken.join('; ')
+            : `Scanned cleanly${symptom ? ` (${symptom.slice(0, 60)})` : ''}`
+        );
+
+        return report;
+      } finally {
+        setIsHealing(false);
+      }
+    },
+    []
+  );
+
+  const runAiRootCauseDiagnosis = useCallback(async (symptom?: string) => {
+    setIsAnalyzingAi(true);
+    try {
+      const { checks, serverHealth: srv } = await runFullDiagnostics(false);
+      const advice = await requestAiSelfDiagnosis({
+        incidents: getJarvisIncidents(),
+        checks,
+        symptom,
+        languageMode: profileRef.current.languageMode,
+        serverHealth: srv,
+      });
+      setAiRepairAdvice(advice);
+      return advice;
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Unable to run AI diagnosis.';
+      recordJarvisIncident({ source: 'api', message });
+      return null;
+    } finally {
+      setIsAnalyzingAi(false);
+    }
+  }, [runFullDiagnostics]);
+
+  const handleAutoFixFromError = useCallback(
+    (errorText: string) => {
+      recordJarvisIncident({
+        source: 'api',
+        message: errorText,
+      });
+      setPermissionsSection('self_heal');
+      setActiveView('permissions');
+      void runRepairActions('all', errorText);
+      void runAiRootCauseDiagnosis(errorText);
+    },
+    [runAiRootCauseDiagnosis, runRepairActions]
+  );
+
+  const executeToolAction = (
+    name: ToolAction['name'],
+    args: Record<string, unknown>,
+    skipPermissionGate = false
+  ): string => {
+    const isOpeningPermissions =
+      (name === 'set_app_control' && args.openView === 'permissions') ||
+      (name === 'control_internal_app' &&
+        args.action === 'switch_view' &&
+        args.target === 'permissions');
+
+    const { permissionId, isHighPrivilege } = mapToolToPermission(name, args);
+    if (!skipPermissionGate && !isOpeningPermissions) {
+      const policy = systemPermissionsRef.current.find(
+        (p) => p.id === permissionId
+      );
+      if (policy) {
+        if (policy.accessLevel === 'deny') {
+          recordPermissionAudit(
+            permissionId,
+            'ai_assistant',
+            name,
+            'blocked',
+            `Blocked by ${policy.label} = DENY`
+          );
+          return `Blocked by Security Policy (${policy.label} is set to DENY). Open Security tab to allow.`;
+        }
+        if (
+          policy.accessLevel === 'ask' ||
+          (policy.requireVoiceLock && isHighPrivilege)
+        ) {
+          recordPermissionAudit(
+            permissionId,
+            'ai_assistant',
+            name,
+            'prompted',
+            `Approval requested for ${name}`
+          );
+          setPendingPermissionPrompt({
+            id: crypto.randomUUID(),
+            permissionId,
+            actionLabel: `${policy.label} (${name})`,
+            detail: JSON.stringify(args).slice(0, 220),
+            toolName: name,
+            toolArgs: args,
+            createdAt: Date.now(),
+          });
+          return `Permission approval requested · ${policy.label}`;
+        }
+      }
+    }
+
+    recordPermissionAudit(
+      permissionId,
+      'ai_assistant',
+      name,
+      'allowed',
+      Object.keys(args).slice(0, 4).join(', ') || 'executed'
+    );
+
+    if (name === 'save_memory') {
+      const fact = String(args.fact || '');
+      const rawCat = String(args.category || 'preference');
+      const cat: MemoryItem['category'] =
+        rawCat === 'personal' || rawCat === 'work' || rawCat === 'goal'
+          ? rawCat
+          : 'preference';
+      if (fact) handleAddMemory(fact, cat);
+      return `Saved to memory · "${fact}"`;
+    }
+    if (name === 'create_task') {
+      const title = String(args.title || '');
+      const rawPrio = String(args.priority || 'medium');
+      const prio: TaskItem['priority'] =
+        rawPrio === 'low' || rawPrio === 'high' ? rawPrio : 'medium';
+      const due = args.dueLabel ? String(args.dueLabel) : undefined;
+      if (title) handleAddTask(title, prio, due);
+      return `Added task · "${title}"${due ? ` (${due})` : ''}`;
+    }
+    if (name === 'complete_task') {
+      const q = String(args.taskTitle || '');
+      const completedTitle = handleCompleteTaskByTitle(q);
+      return `Completed task · "${completedTitle}"`;
+    }
+    if (name === 'save_note') {
+      const title = String(args.title || 'Quick Note');
+      const content = String(args.content || '');
+      handleAddNote(title, content);
+      return `Saved note · "${title}"`;
+    }
+    if (name === 'place_call') {
+      const rawTarget = String(args.target || '').trim();
+      const lower = rawTarget.toLowerCase();
+      const cleanDigits = sanitizeTel(rawTarget);
+      const matched = contacts.find(
+        (c) =>
+          c.name.toLowerCase() === lower ||
+          c.name.toLowerCase().includes(lower) ||
+          (cleanDigits.length >= 4 &&
+            sanitizeTel(c.phone).includes(cleanDigits))
+      );
+      const phoneToDial =
+        matched?.phone || (cleanDigits.length >= 3 ? cleanDigits : '');
+      const displayName = matched?.name || rawTarget;
+      if (phoneToDial) {
+        args.resolvedPhone = sanitizeTel(phoneToDial);
+        handlePlaceCall(displayName, phoneToDial, 'jarvis');
+        return `Calling · "${displayName}" (${phoneToDial})`;
+      }
+      return `Contact "${rawTarget}" not found — add them in Calls`;
+    }
+    if (name === 'schedule_calendar_event') {
+      const summary = String(args.summary || 'New Event');
+      const startIso = String(args.startIso || new Date().toISOString());
+      const endIso = String(
+        args.endIso || new Date(Date.now() + 3600000).toISOString()
+      );
+      setPendingGoogleAction({
+        id: crypto.randomUUID(),
+        kind: 'schedule_calendar_event',
+        summary,
+        startIso,
+        endIso,
+        location: args.location ? String(args.location) : undefined,
+        description: args.description ? String(args.description) : undefined,
+      });
+      return `Review & confirm event · "${summary}"`;
+    }
+    if (name === 'send_email') {
+      const to = String(args.to || '');
+      const subject = String(args.subject || '(No subject)');
+      const body = String(args.body || '');
+      setPendingGoogleAction({
+        id: crypto.randomUUID(),
+        kind: 'send_email',
+        to,
+        subject,
+        body,
+      });
+      return `Review & confirm email · "${subject}" to ${to}`;
+    }
+    if (name === 'create_google_task') {
+      const title = String(args.title || 'New Task');
+      setPendingGoogleAction({
+        id: crypto.randomUUID(),
+        kind: 'create_google_task',
+        title,
+        notes: args.notes ? String(args.notes) : undefined,
+        dueIso: args.dueIso ? String(args.dueIso) : undefined,
+      });
+      return `Review & confirm Google Task · "${title}"`;
+    }
+    if (name === 'delete_memory') {
+      if (args.clearAll === true) {
+        setMemories([]);
+        return 'Cleared all saved memories';
+      }
+      const query = String(args.query || '').trim().toLowerCase();
+      if (!query) return 'No memory query provided';
+      let removedFact = '';
+      setMemories((prev) =>
+        prev.filter((m) => {
+          if (!removedFact && m.fact.toLowerCase().includes(query)) {
+            removedFact = m.fact;
+            return false;
+          }
+          return true;
+        })
+      );
+      return removedFact
+        ? `Forgot memory · "${removedFact}"`
+        : `Removed memory matching "${query}"`;
+    }
+    if (name === 'update_persona') {
+      const updatedLabels: string[] = [];
+      let needsVoiceEnroll = false;
+
+      setProfile((prev) => {
+        const next = { ...prev };
+        if (typeof args.userName === 'string') {
+          next.userName = args.userName.trim();
+          updatedLabels.push(`Your Name → ${next.userName}`);
+        }
+        if (typeof args.addressAs === 'string') {
+          next.addressAs = args.addressAs.trim();
+          updatedLabels.push(`Address As → ${next.addressAs}`);
+        }
+        if (typeof args.assistantName === 'string') {
+          next.assistantName = args.assistantName.trim() || 'Jarvis';
+          updatedLabels.push(`Assistant → ${next.assistantName}`);
+        }
+        if (typeof args.bio === 'string') {
+          next.bio = args.bio.trim();
+          updatedLabels.push('About You');
+        }
+        if (
+          args.languageMode === 'auto' ||
+          args.languageMode === 'hinglish' ||
+          args.languageMode === 'english' ||
+          args.languageMode === 'hindi'
+        ) {
+          next.languageMode = args.languageMode as LanguageMode;
+          updatedLabels.push(`Language → ${next.languageMode}`);
+        }
+        if (
+          args.toneMode === 'jarvis' ||
+          args.toneMode === 'versatile' ||
+          args.toneMode === 'warm' ||
+          args.toneMode === 'concise' ||
+          args.toneMode === 'analytical'
+        ) {
+          next.toneMode = args.toneMode as ToneMode;
+          updatedLabels.push(`Tone → ${next.toneMode}`);
+        }
+        if (
+          args.voiceName === 'Kore' ||
+          args.voiceName === 'Puck' ||
+          args.voiceName === 'Charon' ||
+          args.voiceName === 'Fenrir' ||
+          args.voiceName === 'Zephyr'
+        ) {
+          next.voiceName = args.voiceName as VoiceName;
+          updatedLabels.push(`Voice → ${next.voiceName}`);
+        }
+        if (typeof args.autoSpeak === 'boolean') {
+          next.autoSpeak = args.autoSpeak;
+          updatedLabels.push(`Auto-Speak → ${args.autoSpeak ? 'On' : 'Off'}`);
+        }
+        if (typeof args.alwaysActive === 'boolean') {
+          next.alwaysActive = args.alwaysActive;
+          updatedLabels.push(
+            `Always Active → ${args.alwaysActive ? 'On' : 'Off'}`
+          );
+        }
+        if (typeof args.lockScreenMode === 'boolean') {
+          next.lockScreenMode = args.lockScreenMode;
+          updatedLabels.push(
+            `Lock-Screen Mode → ${args.lockScreenMode ? 'On' : 'Off'}`
+          );
+        }
+        if (typeof args.customInstructions === 'string') {
+          next.customInstructions = args.customInstructions.trim();
+          updatedLabels.push('Custom Instructions');
+        }
+        if (typeof args.voiceLockEnabled === 'boolean') {
+          if (args.voiceLockEnabled && !prev.ownerVoicePrint?.audioBase64) {
+            needsVoiceEnroll = true;
+          } else {
+            next.voiceLockEnabled = args.voiceLockEnabled;
+            updatedLabels.push(
+              `Voice Lock → ${args.voiceLockEnabled ? 'On' : 'Off'}`
+            );
+          }
+        }
+        return next;
+      });
+
+      if (needsVoiceEnroll) {
+        setActiveView('voice');
+        return 'Voiceprint not saved yet — opening Voice setup';
+      }
+      return updatedLabels.length > 0
+        ? `Updated settings · ${updatedLabels.join(', ')}`
+        : 'Updated persona settings';
+    }
+    if (name === 'delete_task') {
+      const q = String(args.taskTitle || '').trim().toLowerCase();
+      if (!q) return 'No task title provided';
+      let deletedTitle = '';
+      setTasks((prev) =>
+        prev.filter((t) => {
+          if (!deletedTitle && t.title.toLowerCase().includes(q)) {
+            deletedTitle = t.title;
+            return false;
+          }
+          return true;
+        })
+      );
+      return deletedTitle
+        ? `Deleted task · "${deletedTitle}"`
+        : `Deleted task matching "${q}"`;
+    }
+    if (name === 'delete_note') {
+      const q = String(args.noteTitle || '').trim().toLowerCase();
+      if (!q) return 'No note title provided';
+      let deletedTitle = '';
+      setNotes((prev) =>
+        prev.filter((n) => {
+          if (!deletedTitle && n.title.toLowerCase().includes(q)) {
+            deletedTitle = n.title;
+            return false;
+          }
+          return true;
+        })
+      );
+      return deletedTitle
+        ? `Deleted note · "${deletedTitle}"`
+        : `Deleted note matching "${q}"`;
+    }
+    if (name === 'set_app_control') {
+      const changed: string[] = [];
+      if (args.theme === 'dark' || args.theme === 'light') {
+        setTheme(args.theme);
+        changed.push(`Theme → ${args.theme}`);
+      }
+      if (
+        args.openView === 'chat' ||
+        args.openView === 'voice' ||
+        args.openView === 'vision' ||
+        args.openView === 'location' ||
+        args.openView === 'home' ||
+        args.openView === 'apps' ||
+        args.openView === 'calls' ||
+        args.openView === 'google' ||
+        args.openView === 'workspace' ||
+        args.openView === 'memory' ||
+        args.openView === 'permissions'
+      ) {
+        setActiveView(args.openView as ViewMode);
+        changed.push(`View → ${args.openView}`);
+      }
+      if (typeof args.lockScreenHud === 'boolean') {
+        setLockScreenOpen(args.lockScreenHud);
+        changed.push(
+          args.lockScreenHud ? 'Lock Screen HUD → Open' : 'Lock Screen HUD → Closed'
+        );
+      }
+      return changed.length > 0 ? changed.join(', ') : 'App updated';
+    }
+    if (name === 'send_whatsapp') {
+      const waApp = connectedApps.find((a) => a.id === 'whatsapp');
+      if (waApp && !waApp.enabled) {
+        return 'WhatsApp is paused in Apps — enable it to send messages.';
+      }
+      const rawTarget = String(args.target || '').trim();
+      const message = String(args.message || '').trim();
+      const matched = rawTarget
+        ? resolveContactByTarget(rawTarget, contacts)
+        : null;
+      const phoneDigits = matched?.phone
+        ? normalizePhoneForWhatsApp(matched.phone)
+        : '';
+      const url = buildWhatsAppUrl(phoneDigits, message);
+      const nativeUrl = phoneDigits
+        ? `whatsapp://send?phone=${phoneDigits}${message ? `&text=${encodeURIComponent(message)}` : ''}`
+        : message
+          ? `whatsapp://send?text=${encodeURIComponent(message)}`
+          : 'whatsapp://';
+      args.launchUrl = url;
+      args.isDirectProtocol = false;
+      triggerAppAnchor(url);
+      const labelTarget = matched?.name || (rawTarget && rawTarget !== 'picker' ? rawTarget : 'WhatsApp contact');
+      setPendingAppLaunch({
+        id: crypto.randomUUID(),
+        appId: 'whatsapp',
+        appName: 'WhatsApp',
+        actionLabel: `WhatsApp → ${labelTarget}`,
+        detail: message || `Open WhatsApp chat with ${labelTarget}`,
+        url,
+        nativeUrl,
+        category: 'communication',
+        isDirectProtocol: false,
+        shareTitle: `Message for ${labelTarget}`,
+        shareText: message || undefined,
+        createdAt: Date.now(),
+      });
+      return `WhatsApp ready · ${labelTarget}`;
+    }
+    if (name === 'send_sms') {
+      const smsApp = connectedApps.find((a) => a.id === 'sms');
+      if (smsApp && !smsApp.enabled) {
+        return 'Messages (SMS) is paused in Apps — enable it first.';
+      }
+      const rawTarget = String(args.target || '').trim();
+      const message = String(args.message || '').trim();
+      const matched = rawTarget
+        ? resolveContactByTarget(rawTarget, contacts)
+        : null;
+      if (!matched?.phone) {
+        return `Contact "${rawTarget}" not found — add number in Calls or provide digits.`;
+      }
+      const url = buildSmsUrl(matched.phone, message);
+      args.launchUrl = url;
+      args.isDirectProtocol = true;
+      triggerAppAnchor(url);
+      setPendingAppLaunch({
+        id: crypto.randomUUID(),
+        appId: 'sms',
+        appName: 'Messages (SMS)',
+        actionLabel: `SMS → ${matched.name}`,
+        detail: message || `Text ${matched.phone}`,
+        url,
+        category: 'communication',
+        isDirectProtocol: true,
+        shareTitle: `SMS to ${matched.name}`,
+        shareText: message || undefined,
+        createdAt: Date.now(),
+      });
+      return `SMS ready · ${matched.name} (${matched.phone})`;
+    }
+    if (name === 'navigate_maps') {
+      const mapsApp = connectedApps.find((a) => a.id === 'google_maps');
+      if (mapsApp && !mapsApp.enabled) {
+        return 'Google Maps is paused in Apps — enable it first.';
+      }
+      const destination = String(args.destination || '').trim();
+      if (!destination) return 'No destination provided for Google Maps.';
+      const origin = args.origin ? String(args.origin) : undefined;
+      const rawMode = String(args.mode || '');
+      const mode =
+        rawMode === 'driving' || rawMode === 'walking' || rawMode === 'transit'
+          ? rawMode
+          : undefined;
+      const url = buildMapsUrl(destination, origin, mode);
+      args.launchUrl = url;
+      args.isDirectProtocol = false;
+      triggerAppAnchor(url);
+      setPendingAppLaunch({
+        id: crypto.randomUUID(),
+        appId: 'google_maps',
+        appName: 'Google Maps',
+        actionLabel: origin ? 'Directions Ready' : 'Maps Search Ready',
+        detail: `${origin ? `${origin} → ` : ''}${destination}${mode ? ` (${mode})` : ''}`,
+        url,
+        nativeUrl: `google.navigation:q=${encodeURIComponent(destination)}`,
+        category: 'navigation',
+        isDirectProtocol: false,
+        shareTitle: `Directions to ${destination}`,
+        shareText: url,
+        createdAt: Date.now(),
+      });
+      return `Google Maps · "${destination}"`;
+    }
+    if (name === 'play_media') {
+      const rawPlatform = String(args.platform || 'youtube').toLowerCase();
+      const platform: 'youtube' | 'spotify' | 'ytmusic' =
+        rawPlatform === 'spotify'
+          ? 'spotify'
+          : rawPlatform === 'ytmusic' || rawPlatform === 'yt_music'
+            ? 'ytmusic'
+            : 'youtube';
+      const appId =
+        platform === 'spotify'
+          ? 'spotify'
+          : platform === 'ytmusic'
+            ? 'yt_music'
+            : 'youtube';
+      const appEntry = connectedApps.find((a) => a.id === appId);
+      if (appEntry && !appEntry.enabled) {
+        return `${appEntry.name} is paused in Apps — enable it first.`;
+      }
+      const query = String(args.query || '').trim();
+      const url = buildMediaUrl(platform, query);
+      const nativeUrl =
+        platform === 'spotify'
+          ? query
+            ? `spotify:search:${encodeURIComponent(query)}`
+            : 'spotify:'
+          : platform === 'youtube'
+            ? query
+              ? `vnd.youtube://results?search_query=${encodeURIComponent(query)}`
+              : 'vnd.youtube://'
+            : undefined;
+      const appName =
+        platform === 'spotify'
+          ? 'Spotify'
+          : platform === 'ytmusic'
+            ? 'YouTube Music'
+            : 'YouTube';
+      args.launchUrl = url;
+      args.isDirectProtocol = false;
+      triggerAppAnchor(url);
+      setPendingAppLaunch({
+        id: crypto.randomUUID(),
+        appId,
+        appName,
+        actionLabel: query ? `Play on ${appName}` : `Open ${appName}`,
+        detail: query || `Launch ${appName}`,
+        url,
+        nativeUrl,
+        category: 'media',
+        isDirectProtocol: false,
+        shareTitle: query || appName,
+        shareText: url,
+        createdAt: Date.now(),
+      });
+      return `${appName} · "${query || 'Home'}"`;
+    }
+    if (name === 'open_app') {
+      const appQuery = String(args.appName || '').trim();
+      const searchQuery = args.query ? String(args.query).trim() : undefined;
+      const customUrl = args.url ? String(args.url).trim() : undefined;
+      const matched = findConnectedApp(appQuery, connectedApps);
+      if (matched && !matched.enabled) {
+        return `${matched.name} is turned off in Apps — enable it to connect.`;
+      }
+      if (!matched && !customUrl) {
+        if (externalBridgeConfigRef.current.enabled && appQuery) {
+          void dispatchExternalBridgeCommand(
+            externalBridgeConfigRef.current,
+            externalBridgeSecretsRef.current,
+            { action: 'open_app', appName: appQuery }
+          ).then((res) => {
+            setExternalBridgeConfig((prev) => ({
+              ...prev,
+              connected: res.ok,
+              lastPingAt: Date.now(),
+              lastStatus: res.message,
+            }));
+          });
+          return `Dispatched external launch · ${appQuery}`;
+        }
+        setActiveView('apps');
+        return `App "${appQuery}" not linked yet — opened Apps hub so you can add it or enable External Device Bridge.`;
+      }
+      const appName = matched?.name || appQuery;
+      const url = matched
+        ? buildAppLaunchUrl(matched, searchQuery, customUrl)
+        : customUrl!;
+      const nativeUrl = matched
+        ? buildNativeProtocolUrl(matched, searchQuery)
+        : undefined;
+      const direct = isDirectProtocolUrl(url);
+      args.launchUrl = url;
+      args.isDirectProtocol = direct;
+      triggerAppAnchor(url);
+      setPendingAppLaunch({
+        id: crypto.randomUUID(),
+        appId: matched?.id || 'custom',
+        appName,
+        actionLabel: searchQuery ? `${appName} Search` : `Open ${appName}`,
+        detail: searchQuery ? `Query: ${searchQuery}` : url,
+        url,
+        nativeUrl,
+        category: matched?.category || 'custom',
+        isDirectProtocol: direct,
+        createdAt: Date.now(),
+      });
+      return searchQuery ? `Opened ${appName} · "${searchQuery}"` : `Opened ${appName}`;
+    }
+    if (name === 'close_app') {
+      const appQuery = String(args.appName || '').trim();
+      const lower = appQuery.toLowerCase();
+      const isAll = !lower || lower === 'all';
+      const closedParts: string[] = [];
+
+      if (
+        pendingAppLaunch &&
+        (isAll ||
+          lower.includes('overlay') ||
+          lower.includes('launcher') ||
+          pendingAppLaunch.appName.toLowerCase().includes(lower) ||
+          lower.includes(pendingAppLaunch.appName.toLowerCase()))
+      ) {
+        closedParts.push(`${pendingAppLaunch.appName} launcher`);
+        setPendingAppLaunch(null);
+      }
+
+      if (
+        lastCallDispatch &&
+        (isAll ||
+          lower.includes('call') ||
+          lower.includes('phone') ||
+          lower.includes('dialer') ||
+          lastCallDispatch.contactName.toLowerCase().includes(lower))
+      ) {
+        closedParts.push(`Call screen (${lastCallDispatch.contactName})`);
+        setLastCallDispatch(null);
+      }
+
+      if (lockScreenOpen && (isAll || lower.includes('lock') || lower.includes('hud'))) {
+        setLockScreenOpen(false);
+        closedParts.push('Lock Screen HUD');
+      }
+
+      const viewMap: Record<string, ViewMode> = {
+        voice: 'voice',
+        vision: 'vision',
+        camera: 'vision',
+        location: 'location',
+        gps: 'location',
+        map: 'location',
+        home: 'home',
+        apps: 'apps',
+        calls: 'calls',
+        google: 'google',
+        tasks: 'workspace',
+        notes: 'workspace',
+        workspace: 'workspace',
+        memory: 'memory',
+        security: 'permissions',
+        permissions: 'permissions',
+      };
+      const matchedView = Object.entries(viewMap).find(([k]) => lower.includes(k))?.[1];
+      if ((isAll && activeView !== 'chat') || (matchedView && activeView === matchedView)) {
+        const prevView = activeView;
+        setActiveView('chat');
+        closedParts.push(`${prevView} panel`);
+      }
+
+      const matchedConnected = !isAll
+        ? findConnectedApp(appQuery, connectedApps)
+        : null;
+      if (matchedConnected && args.disconnect === true) {
+        setStoredApps((prev) =>
+          mergeDefaultConnectedApps(prev).map((a) =>
+            a.id === matchedConnected.id ? { ...a, enabled: false } : a
+          )
+        );
+        closedParts.push(`${matchedConnected.name} paused in Connected Apps`);
+      } else if (matchedConnected && closedParts.length === 0) {
+        closedParts.push(
+          `${matchedConnected.name} active card closed (external device tabs must be closed on your phone)`
+        );
+      }
+
+      if (closedParts.length === 0) {
+        return `No open "${appQuery || 'app'}" overlay or internal panel was active.`;
+      }
+      return `Closed · ${closedParts.join(', ')}`;
+    }
+    if (name === 'share_content') {
+      const title = args.title ? String(args.title) : 'Shared from Jarvis';
+      const text = String(args.text || '').trim();
+      if (!text) return 'Nothing to share.';
+      void shareViaSystemSheet({ title, text });
+      setPendingAppLaunch({
+        id: crypto.randomUUID(),
+        appId: 'share',
+        appName: 'Phone Apps',
+        actionLabel: 'Share to Any App',
+        detail: text,
+        url: '',
+        category: 'communication',
+        shareTitle: title,
+        shareText: text,
+        createdAt: Date.now(),
+      });
+      return `Ready to share · "${title}"`;
+    }
+    if (name === 'control_smart_device') {
+      const targetRaw = String(args.target || '').trim();
+      const roomRaw = args.room ? String(args.room).trim() : undefined;
+      const validActions: SmartCommandAction[] = [
+        'turn_on',
+        'turn_off',
+        'toggle',
+        'set_brightness',
+        'set_temperature',
+        'set_fan_speed',
+        'set_color',
+        'lock',
+        'unlock',
+      ];
+      const action: SmartCommandAction = validActions.includes(
+        args.action as SmartCommandAction
+      )
+        ? (args.action as SmartCommandAction)
+        : 'toggle';
+      const val = typeof args.value === 'number' ? args.value : undefined;
+      const colorHex =
+        typeof args.colorHex === 'string' ? args.colorHex : undefined;
+
+      const currentDevices = smartDevicesRef.current;
+      if (currentDevices.length === 0) {
+        setActiveView('home');
+        return 'No smart devices paired yet — opened Home hub to add or sync devices.';
+      }
+
+      const lowerTarget = targetRaw.toLowerCase();
+      if (lowerTarget === 'all' || lowerTarget.startsWith('all ')) {
+        const typeHint = lowerTarget.replace(/^all\s+/, '').trim();
+        const matches = currentDevices.filter((d) => {
+          const roomMatch =
+            !roomRaw || d.room.toLowerCase().includes(roomRaw.toLowerCase());
+          const typeMatch =
+            !typeHint ||
+            typeHint === 'devices' ||
+            d.type.toLowerCase().includes(typeHint) ||
+            typeHint.includes(d.type.toLowerCase()) ||
+            d.name.toLowerCase().includes(typeHint);
+          return roomMatch && typeMatch;
+        });
+
+        if (matches.length === 0) {
+          return `No smart devices matched "${targetRaw}".`;
+        }
+        const summaries = matches.map((d) =>
+          handleExecuteSmartDeviceCommand(d.id, action, val, colorHex)
+        );
+        return `Group command · ${summaries.join(', ')}`;
+      }
+
+      const matched = findSmartDeviceByTarget(targetRaw, roomRaw, currentDevices);
+      if (!matched) {
+        return `Smart device "${targetRaw}" not found in Home hub.`;
+      }
+      return handleExecuteSmartDeviceCommand(matched.id, action, val, colorHex);
+    }
+    if (name === 'run_smart_routine') {
+      const query = String(args.routineName || '').trim();
+      const matched = findSmartRoutineByName(query, smartRoutinesRef.current);
+      if (!matched) {
+        return `Smart routine "${query}" not found in Home routines.`;
+      }
+      if (!matched.enabled) {
+        return `Routine "${matched.name}" is currently paused.`;
+      }
+      return handleRunSmartRoutine(matched.id, false);
+    }
+    if (name === 'manage_smart_routine') {
+      const mode = String(args.mode || 'create').toLowerCase();
+      const rName = String(args.name || '').trim();
+      if (!rName) return 'Routine name is required.';
+
+      if (mode === 'delete') {
+        const matched = findSmartRoutineByName(rName, smartRoutinesRef.current);
+        if (!matched) return `Routine "${rName}" not found.`;
+        setSmartRoutines((prev) => prev.filter((r) => r.id !== matched.id));
+        return `Deleted smart routine · "${matched.name}"`;
+      }
+
+      if (mode === 'toggle') {
+        const matched = findSmartRoutineByName(rName, smartRoutinesRef.current);
+        if (!matched) return `Routine "${rName}" not found.`;
+        const nextEnabled =
+          typeof args.enabled === 'boolean' ? args.enabled : !matched.enabled;
+        const nextSchedEnabled =
+          typeof args.scheduleEnabled === 'boolean'
+            ? args.scheduleEnabled
+            : matched.scheduleEnabled;
+        setSmartRoutines((prev) =>
+          prev.map((r) =>
+            r.id === matched.id
+              ? {
+                  ...r,
+                  enabled: nextEnabled,
+                  scheduleEnabled: nextSchedEnabled,
+                  scheduleTime:
+                    typeof args.scheduleTime === 'string' && args.scheduleTime
+                      ? args.scheduleTime
+                      : r.scheduleTime,
+                }
+              : r
+          )
+        );
+        return `Updated routine "${matched.name}" (${nextEnabled ? 'Active' : 'Paused'})`;
+      }
+
+      const rawActions = Array.isArray(args.actions)
+        ? (args.actions as Array<{
+            deviceName?: string;
+            action?: string;
+            value?: number;
+          }>)
+        : [];
+      const resolvedActions: SmartRoutineAction[] = [];
+      for (const item of rawActions) {
+        const dev = findSmartDeviceByTarget(
+          String(item.deviceName || ''),
+          undefined,
+          smartDevicesRef.current
+        );
+        if (!dev) continue;
+        resolvedActions.push({
+          deviceId: dev.id,
+          deviceName: dev.name,
+          action: (item.action || 'turn_on') as SmartRoutineAction['action'],
+          value: typeof item.value === 'number' ? item.value : undefined,
+        });
+      }
+
+      const newRoutine: SmartRoutine = {
+        id: `routine_${crypto.randomUUID().slice(0, 8)}`,
+        name: rName,
+        triggerPhrase:
+          typeof args.triggerPhrase === 'string' && args.triggerPhrase.trim()
+            ? args.triggerPhrase.trim()
+            : rName,
+        scheduleTime:
+          typeof args.scheduleTime === 'string' && args.scheduleTime.trim()
+            ? args.scheduleTime.trim()
+            : undefined,
+        scheduleEnabled: Boolean(args.scheduleEnabled),
+        speakAnnouncement:
+          typeof args.speakAnnouncement === 'string' &&
+          args.speakAnnouncement.trim()
+            ? args.speakAnnouncement.trim()
+            : undefined,
+        actions: resolvedActions,
+        enabled: args.enabled !== false,
+        createdAt: Date.now(),
+      };
+      setSmartRoutines((prev) => [newRoutine, ...prev]);
+      return `Created smart routine · "${newRoutine.name}" (${resolvedActions.length} actions)`;
+    }
+    if (name === 'analyze_vision') {
+      const rawMode = String(args.mode || 'detect').toLowerCase();
+      const mode: VisionAnalysisMode =
+        rawMode === 'ocr' || rawMode === 'describe' || rawMode === 'security'
+          ? rawMode
+          : 'detect';
+      const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : undefined;
+      setPendingVisionTrigger({
+        id: crypto.randomUUID(),
+        mode,
+        prompt,
+      });
+      setActiveView('vision');
+      return `Opened Vision scanner (${mode.toUpperCase()})`;
+    }
+    if (name === 'control_internal_app') {
+      const action = String(args.action || '').toLowerCase();
+      const target = String(args.target || '').trim();
+      const lowerTarget = target.toLowerCase();
+
+      if (action === 'switch_view') {
+        const validViews: ViewMode[] = [
+          'chat',
+          'voice',
+          'vision',
+          'location',
+          'home',
+          'apps',
+          'calls',
+          'google',
+          'workspace',
+          'memory',
+          'permissions',
+        ];
+        const normalized =
+          lowerTarget === 'security' ? 'permissions' : (lowerTarget as ViewMode);
+        if (validViews.includes(normalized)) {
+          setActiveView(normalized);
+          return `Switched view → ${normalized}`;
+        }
+        return `Unknown view "${target}"`;
+      }
+      if (action === 'set_theme') {
+        const nextTheme =
+          lowerTarget === 'light'
+            ? 'light'
+            : lowerTarget === 'dark'
+              ? 'dark'
+              : theme === 'dark'
+                ? 'light'
+                : 'dark';
+        setTheme(nextTheme);
+        return `Theme → ${nextTheme}`;
+      }
+      if (action === 'toggle_connected_app') {
+        const matched = findConnectedApp(target, connectedApps);
+        if (!matched) {
+          return `Connected app "${target}" not found.`;
+        }
+        const nextState =
+          typeof args.enabled === 'boolean' ? args.enabled : !matched.enabled;
+        setStoredApps((prev) =>
+          mergeDefaultConnectedApps(prev).map((a) =>
+            a.id === matched.id ? { ...a, enabled: nextState } : a
+          )
+        );
+        return `${matched.name} → ${nextState ? 'Enabled' : 'Paused'}`;
+      }
+      if (action === 'set_always_active') {
+        const nextVal =
+          typeof args.enabled === 'boolean'
+            ? args.enabled
+            : profile.alwaysActive === false;
+        setProfile((p) => ({ ...p, alwaysActive: nextVal }));
+        return `Always Active → ${nextVal ? 'On' : 'Off'}`;
+      }
+      if (action === 'set_lock_screen_mode') {
+        const nextVal =
+          typeof args.enabled === 'boolean'
+            ? args.enabled
+            : profile.lockScreenMode === false;
+        setProfile((p) => ({ ...p, lockScreenMode: nextVal }));
+        return `Lock-Screen Mode → ${nextVal ? 'On' : 'Off'}`;
+      }
+      if (action === 'set_auto_speak') {
+        const nextVal =
+          typeof args.enabled === 'boolean' ? args.enabled : !profile.autoSpeak;
+        setProfile((p) => ({ ...p, autoSpeak: nextVal }));
+        return `Auto-Speak → ${nextVal ? 'On' : 'Off'}`;
+      }
+      if (action === 'open_lock_hud') {
+        const nextVal =
+          typeof args.enabled === 'boolean' ? args.enabled : !lockScreenOpen;
+        setLockScreenOpen(nextVal);
+        return `Lock HUD → ${nextVal ? 'Open' : 'Closed'}`;
+      }
+      if (action === 'export_workspace') {
+        handleExportWorkspaceSnapshot();
+        return 'Exported safe workspace JSON snapshot';
+      }
+      if (action === 'lockdown_permissions') {
+        handleLockdownSensitive();
+        setActiveView('permissions');
+        return 'Security lockdown activated · sensitive permissions restricted';
+      }
+      return `Unknown internal control "${action}"`;
+    }
+    if (name === 'set_permission_policy') {
+      const pid = String(args.permissionId || '').trim() as SystemPermissionId;
+      const lvl = String(args.accessLevel || 'ask').toLowerCase();
+      const validIds: SystemPermissionId[] = [
+        'camera',
+        'microphone',
+        'screen_control',
+        'notifications',
+        'geolocation',
+        'bluetooth',
+        'contacts_data',
+        'google_workspace',
+        'smart_home_iot',
+        'internal_app_control',
+      ];
+      if (!validIds.includes(pid)) {
+        return `Unknown permission "${pid}"`;
+      }
+      const nextLevel: PermissionAccessLevel =
+        lvl === 'allow' || lvl === 'deny' ? lvl : 'ask';
+      handleUpdatePermissionPolicy(pid, {
+        accessLevel: nextLevel,
+        ...(typeof args.requireVoiceLock === 'boolean'
+          ? { requireVoiceLock: args.requireVoiceLock }
+          : {}),
+      });
+      return `Policy updated · ${pid} → ${nextLevel.toUpperCase()}`;
+    }
+    if (name === 'generate_svg_image') {
+      const title = String(args.title || 'Generated Graphic').trim();
+      const prompt = String(args.prompt || title).trim();
+      const rawRatio = String(args.aspectRatio || '1:1');
+      const aspectRatio: ImageAspectRatio =
+        rawRatio === '16:9' || rawRatio === '4:3' || rawRatio === '3:4'
+          ? rawRatio
+          : '1:1';
+      const style = args.style ? String(args.style) : 'illustration';
+
+      if (typeof args.svg === 'string' && args.svg.trim()) {
+        return `Generated SVG & PNG · "${title}"`;
+      }
+
+      if (typeof args.error === 'string' && args.error.trim()) {
+        return `SVG/PNG generation failed · ${args.error}`;
+      }
+
+      // Live Voice or direct tool invocation without pre-rendered SVG: generate async into Chat
+      void handleGenerateSvgImage(prompt, {
+        title,
+        aspectRatio,
+        style,
+        skipUserBubble: true,
+      });
+      if (profile.alwaysActive !== false) {
+        setActiveView('chat');
+      }
+      return `Generating SVG & PNG · "${title}"`;
+    }
+    if (name === 'search_photos') {
+      const query = String(args.query || '').trim();
+      if (Array.isArray(args.photos)) {
+        const count = args.photos.length;
+        return count > 0
+          ? `Photos · ${count} result${count === 1 ? '' : 's'} for "${query}"`
+          : `No photos found for "${query}"`;
+      }
+      if (typeof args.error === 'string' && args.error.trim()) {
+        return `Photo search failed · ${args.error}`;
+      }
+      if (query) {
+        void handleSearchPhotos(query, true);
+        if (profile.alwaysActive !== false) {
+          setActiveView('chat');
+        }
+        return `Fetching photos · "${query}"`;
+      }
+      return 'No photo query provided.';
+    }
+    if (name === 'control_screen') {
+      const action = String(args.action || '').toLowerCase();
+      const target = typeof args.target === 'string' ? args.target.trim() : '';
+      const text = typeof args.text === 'string' ? args.text : '';
+
+      if (action === 'start_share') {
+        void screenShare.startScreenShare();
+        return 'Requested browser screen-share permission picker';
+      }
+      if (action === 'stop_share') {
+        screenShare.stopScreenShare();
+        setScreenTargetHint(null);
+        return 'Stopped live screen sharing';
+      }
+      if (action === 'navigate_tab') {
+        const validViews: ViewMode[] = [
+          'chat',
+          'voice',
+          'vision',
+          'location',
+          'home',
+          'apps',
+          'calls',
+          'google',
+          'workspace',
+          'memory',
+          'permissions',
+        ];
+        const lower = target.toLowerCase();
+        const normalized =
+          lower === 'security' ? 'permissions' : (lower as ViewMode);
+        if (validViews.includes(normalized)) {
+          setActiveView(normalized);
+          return `Navigated screen → ${normalized}`;
+        }
+        return `Unknown screen tab "${target}"`;
+      }
+      if (action === 'copy_clipboard') {
+        if (!text) return 'No text provided to copy.';
+        if (navigator.clipboard?.writeText) {
+          void navigator.clipboard.writeText(text).catch(() => {});
+        }
+        return `Copied text to clipboard (${text.length} chars)`;
+      }
+      if (action === 'guide_external_target') {
+        const xPct =
+          typeof args.xPct === 'number'
+            ? Math.max(0, Math.min(100, args.xPct))
+            : 50;
+        const yPct =
+          typeof args.yPct === 'number'
+            ? Math.max(0, Math.min(100, args.yPct))
+            : 50;
+        const label = target || 'Target Control';
+        const instruction =
+          typeof args.instruction === 'string' && args.instruction.trim()
+            ? args.instruction.trim()
+            : `Click "${label}" at (${xPct}%, ${yPct}%) on your shared screen.`;
+        showScreenTargetHint({
+          id: crypto.randomUUID(),
+          label,
+          instruction,
+          xPct,
+          yPct,
+          mode: 'shared_screen',
+          createdAt: Date.now(),
+        });
+        return `Marked target on shared screen · "${label}"`;
+      }
+      if (
+        action === 'scroll' ||
+        action === 'click_element' ||
+        action === 'type_text'
+      ) {
+        const res = executeDomScreenAction({
+          action,
+          target: target || undefined,
+          text,
+          submit: Boolean(args.submit),
+        });
+        if (
+          res.ok &&
+          typeof res.xPct === 'number' &&
+          typeof res.yPct === 'number'
+        ) {
+          showScreenTargetHint(
+            {
+              id: crypto.randomUUID(),
+              label: res.label || res.summary,
+              instruction: res.summary,
+              xPct: res.xPct,
+              yPct: res.yPct,
+              mode: 'dom',
+              createdAt: Date.now(),
+            },
+            2400
+          );
+        }
+        return res.summary;
+      }
+      return `Unsupported screen action "${action}"`;
+    }
+    if (name === 'inspect_screen') {
+      const rawMode = String(args.mode || 'describe').toLowerCase();
+      const mode: VisionAnalysisMode =
+        rawMode === 'ocr' || rawMode === 'detect' || rawMode === 'security'
+          ? rawMode
+          : 'describe';
+      const focus =
+        typeof args.focus === 'string' && args.focus.trim()
+          ? args.focus.trim()
+          : undefined;
+      setPendingVisionTrigger({
+        id: crypto.randomUUID(),
+        mode,
+        prompt: focus,
+        source: 'screen',
+      });
+      setActiveView('vision');
+      return screenShare.isSharing
+        ? `Inspecting shared screen (${mode.toUpperCase()})`
+        : `Opened Vision to start & inspect screen (${mode.toUpperCase()})`;
+    }
+    if (name === 'control_external_app') {
+      const rawAction = String(args.action || 'open_app').toLowerCase();
+      const validActions: ExternalCommandPayload['action'][] = [
+        'open_app',
+        'close_app',
+        'click_xy',
+        'type_text',
+        'press_key',
+        'scroll',
+        'open_url',
+      ];
+      const action: ExternalCommandPayload['action'] = validActions.includes(
+        rawAction as ExternalCommandPayload['action']
+      )
+        ? (rawAction as ExternalCommandPayload['action'])
+        : 'open_app';
+      const appName = typeof args.appName === 'string' ? args.appName.trim() : undefined;
+      const xPct =
+        typeof args.xPct === 'number'
+          ? Math.max(0, Math.min(100, args.xPct))
+          : undefined;
+      const yPct =
+        typeof args.yPct === 'number'
+          ? Math.max(0, Math.min(100, args.yPct))
+          : undefined;
+      const text = typeof args.text === 'string' ? args.text : undefined;
+      const key = typeof args.key === 'string' ? args.key.trim().toUpperCase() : undefined;
+      const rawDir = typeof args.direction === 'string' ? args.direction.toLowerCase() : undefined;
+      const direction =
+        rawDir === 'up' || rawDir === 'down' || rawDir === 'left' || rawDir === 'right'
+          ? rawDir
+          : undefined;
+
+      const bridgeCfg = externalBridgeConfigRef.current;
+      if (bridgeCfg.enabled) {
+        if (typeof xPct === 'number' && typeof yPct === 'number') {
+          showScreenTargetHint(
+            {
+              id: crypto.randomUUID(),
+              label: appName || action,
+              instruction: `External OS ${action} at (${Math.round(xPct)}%, ${Math.round(yPct)}%)`,
+              xPct,
+              yPct,
+              mode: screenShare.isSharing ? 'shared_screen' : 'dom',
+              createdAt: Date.now(),
+            },
+            2500
+          );
+        }
+        const payload: ExternalCommandPayload = {
+          action,
+          appName,
+          xPct,
+          yPct,
+          text,
+          key,
+          direction,
+        };
+        void dispatchExternalBridgeCommand(
+          bridgeCfg,
+          externalBridgeSecretsRef.current,
+          payload
+        ).then((res) => {
+          setExternalBridgeConfig((prev) => ({
+            ...prev,
+            connected: res.ok,
+            lastPingAt: Date.now(),
+            lastStatus: res.message,
+          }));
+          recordPermissionAudit(
+            'screen_control',
+            'ai_assistant',
+            `external:${action}`,
+            res.ok ? 'allowed' : 'blocked',
+            res.message
+          );
+        });
+        return `External ${action}${appName ? ` · ${appName}` : ''} sent to ${bridgeCfg.targetOs} device bridge`;
+      }
+
+      // Honest fallback when External Device Bridge is off
+      if (action === 'open_app' && appName) {
+        const matched = findConnectedApp(appName, connectedApps);
+        if (matched && matched.enabled) {
+          const url = buildAppLaunchUrl(matched, text);
+          const nativeUrl = buildNativeProtocolUrl(matched, text);
+          const direct = isDirectProtocolUrl(url);
+          args.launchUrl = url;
+          args.isDirectProtocol = direct;
+          triggerAppAnchor(url);
+          setPendingAppLaunch({
+            id: crypto.randomUUID(),
+            appId: matched.id,
+            appName: matched.name,
+            actionLabel: `Open ${matched.name}`,
+            detail: url,
+            url,
+            nativeUrl,
+            category: matched.category,
+            isDirectProtocol: direct,
+            createdAt: Date.now(),
+          });
+          return `Opened ${matched.name} via deep-link/web (enable External Bridge in Apps tab for desktop/OS automation)`;
+        }
+        setActiveView('apps');
+        return `External Device Bridge is off — open Apps tab to pair jarvis-device-bridge.mjs and run "${appName}".`;
+      }
+
+      if (action === 'open_url' && text && /^https?:\/\//i.test(text.trim())) {
+        const cleanUrl = text.trim();
+        args.launchUrl = cleanUrl;
+        args.isDirectProtocol = false;
+        triggerAppAnchor(cleanUrl);
+        setPendingAppLaunch({
+          id: crypto.randomUUID(),
+          appId: 'custom',
+          appName: 'External URL',
+          actionLabel: 'Open URL',
+          detail: cleanUrl,
+          url: cleanUrl,
+          category: 'custom',
+          isDirectProtocol: false,
+          createdAt: Date.now(),
+        });
+        return `Opened URL · ${cleanUrl}`;
+      }
+
+      if (typeof xPct === 'number' && typeof yPct === 'number') {
+        showScreenTargetHint(
+          {
+            id: crypto.randomUUID(),
+            label: appName || 'External Screen Target',
+            instruction: `Click "${appName || 'target'}" at (${Math.round(xPct)}%, ${Math.round(yPct)}%). Enable External Bridge in Apps tab for auto-click.`,
+            xPct,
+            yPct,
+            mode: 'shared_screen',
+            createdAt: Date.now(),
+          },
+          4500
+        );
+      }
+
+      return 'External Device Bridge is off — enable & start jarvis-device-bridge.mjs in Apps tab to operate external apps directly.';
+    }
+    if (name === 'diagnose_and_repair_jarvis') {
+      const mode = String(args.mode || 'auto_repair').toLowerCase();
+      const symptom = typeof args.symptom === 'string' ? args.symptom.trim() : undefined;
+
+      if (mode === 'diagnose') {
+        setPermissionsSection('self_heal');
+        setActiveView('permissions');
+        void runFullDiagnostics(true);
+        if (symptom) {
+          void runAiRootCauseDiagnosis(symptom);
+        }
+        return 'Opened Jarvis Self-Heal Diagnostics & running full health scan';
+      }
+
+      const targetActions: SelfHealRepairActionId[] | 'all' =
+        mode === 'fix_voice'
+          ? ['fix_voicelock_mismatch', 'reset_voice_session']
+          : mode === 'fix_storage'
+            ? ['repair_storage', 'clear_stuck_streams']
+            : mode === 'fix_apps'
+              ? ['test_external_bridge', 'clear_google_token']
+              : mode === 'fix_permissions'
+                ? ['reset_permissions_defaults']
+                : 'all';
+
+      void runRepairActions(targetActions, symptom);
+      return `Executed Jarvis Self-Heal (${mode})${symptom ? ` for "${symptom}"` : ''}`;
+    }
+    if (name === 'sing_song') {
+      const prompt = String(args.prompt || 'A warm original song').trim();
+      const title = typeof args.title === 'string' ? args.title.trim() : '';
+      if (typeof args.audioBase64 === 'string' && args.audioBase64.trim()) {
+        return `Composed & sang "${title || 'Original Song'}"`;
+      }
+      if (typeof args.error === 'string' && args.error.trim()) {
+        return `Singing failed · ${args.error}`;
+      }
+      void handleSingSong(prompt, {
+        genre: typeof args.genre === 'string' ? args.genre : undefined,
+        language: typeof args.language === 'string' ? args.language : undefined,
+        mood: typeof args.mood === 'string' ? args.mood : undefined,
+        skipUserBubble: true,
+      });
+      if (profile.alwaysActive !== false) {
+        setActiveView('chat');
+      }
+      return `Composing & singing "${prompt}"`;
+    }
+    if (name === 'delete_chat') {
+      const scope = String(args.scope || 'current').toLowerCase();
+      const titleQuery = typeof args.titleQuery === 'string' ? args.titleQuery.trim().toLowerCase() : '';
+      const currentList = conversationsRef.current;
+
+      if (scope === 'all') {
+        const count = currentList.length;
+        handleDeleteAllConversations();
+        return count > 0
+          ? `Deleted all ${count} chat conversation(s)`
+          : 'No saved chats to delete';
+      }
+
+      if (scope === 'by_title' && titleQuery) {
+        const matchedIds = new Set(
+          currentList
+            .filter(
+              (c) =>
+                c.title.toLowerCase().includes(titleQuery) ||
+                c.messages.some((m) => m.content.toLowerCase().includes(titleQuery))
+            )
+            .map((c) => c.id)
+        );
+        if (matchedIds.size === 0) {
+          return `No chat matching "${titleQuery}" found`;
+        }
+        setConversations((prev) => prev.filter((c) => !matchedIds.has(c.id)));
+        if (activeConversationIdRef.current && matchedIds.has(activeConversationIdRef.current)) {
+          setActiveConversationId(null);
+        }
+        return `Deleted ${matchedIds.size} chat conversation(s) matching "${titleQuery}"`;
+      }
+
+      const targetId = activeConversationIdRef.current || currentList[0]?.id;
+      if (!targetId) {
+        return 'No active chat conversation to delete';
+      }
+      const targetConv = currentList.find((c) => c.id === targetId);
+      setConversations((prev) => prev.filter((c) => c.id !== targetId));
+      if (activeConversationIdRef.current === targetId) {
+        setActiveConversationId(null);
+      }
+      return `Deleted chat · "${targetConv?.title || 'Active chat'}"`;
+    }
+    if (name === 'delete_media') {
+      const mediaType = String(args.mediaType || 'photo').toLowerCase();
+      const scope = String(args.scope || 'latest').toLowerCase();
+      const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
+
+      const wantsPhoto =
+        mediaType === 'photo' || mediaType === 'image' || mediaType === 'all';
+      const wantsVideo = mediaType === 'video' || mediaType === 'all';
+      const wantsGraphic =
+        mediaType === 'generated_graphic' ||
+        mediaType === 'image' ||
+        mediaType === 'all';
+      const wantsSong = mediaType === 'song' || mediaType === 'all';
+      const wantsScan =
+        mediaType === 'vision_scan' ||
+        mediaType === 'all' ||
+        (mediaType === 'photo' && scope === 'all');
+
+      let removedItems = 0;
+      const matchesQuery = (text?: string) =>
+        !query || (text || '').toLowerCase().includes(query);
+
+      const findLastIdx = <T,>(arr: T[], pred: (item: T) => boolean): number => {
+        for (let idx = arr.length - 1; idx >= 0; idx--) {
+          if (pred(arr[idx])) return idx;
+        }
+        return -1;
+      };
+
+      const targetConvId = activeConversationIdRef.current;
+      const shouldOnlyDeleteLatest = scope === 'latest';
+      let deletedOne = false;
+      const currentConvs = conversationsRef.current;
+      const nextConvs: Conversation[] = [];
+
+      for (const conv of currentConvs) {
+        const isTargetConv = scope === 'all' || !targetConvId || conv.id === targetConvId;
+        if (!isTargetConv) {
+          nextConvs.push(conv);
+          continue;
+        }
+
+        const nextMsgsRev: ChatMessage[] = [];
+        for (let i = conv.messages.length - 1; i >= 0; i--) {
+          const m = conv.messages[i];
+          let nextPhotos = m.photos;
+          let nextAtts = m.attachments;
+          let nextGraphics = m.generatedImages;
+          let nextSongs = m.generatedSongs;
+
+          if (wantsPhoto && nextPhotos && nextPhotos.length > 0 && !(shouldOnlyDeleteLatest && deletedOne)) {
+            if (shouldOnlyDeleteLatest) {
+              const keepIdx = findLastIdx(nextPhotos, (p) => matchesQuery(p.title));
+              if (keepIdx >= 0) {
+                nextPhotos = nextPhotos.filter((_, idx) => idx !== keepIdx);
+                removedItems += 1;
+                deletedOne = true;
+              }
+            } else {
+              const kept = nextPhotos.filter((p) => !matchesQuery(p.title));
+              removedItems += nextPhotos.length - kept.length;
+              nextPhotos = kept;
+            }
+          }
+
+          if (wantsVideo && nextAtts && nextAtts.length > 0 && !(shouldOnlyDeleteLatest && deletedOne)) {
+            if (shouldOnlyDeleteLatest) {
+              const vidIdx = findLastIdx(
+                nextAtts,
+                (a) => a.mimeType.startsWith('video/') && matchesQuery(a.name)
+              );
+              if (vidIdx >= 0) {
+                nextAtts = nextAtts.filter((_, idx) => idx !== vidIdx);
+                removedItems += 1;
+                deletedOne = true;
+              }
+            } else {
+              const kept = nextAtts.filter(
+                (a) => !(a.mimeType.startsWith('video/') && matchesQuery(a.name))
+              );
+              removedItems += nextAtts.length - kept.length;
+              nextAtts = kept;
+            }
+          }
+
+          if (wantsPhoto && nextAtts && nextAtts.length > 0 && !(shouldOnlyDeleteLatest && deletedOne)) {
+            if (shouldOnlyDeleteLatest) {
+              const imgIdx = findLastIdx(
+                nextAtts,
+                (a) => a.mimeType.startsWith('image/') && matchesQuery(a.name)
+              );
+              if (imgIdx >= 0) {
+                nextAtts = nextAtts.filter((_, idx) => idx !== imgIdx);
+                removedItems += 1;
+                deletedOne = true;
+              }
+            } else {
+              const kept = nextAtts.filter(
+                (a) => !(a.mimeType.startsWith('image/') && matchesQuery(a.name))
+              );
+              removedItems += nextAtts.length - kept.length;
+              nextAtts = kept;
+            }
+          }
+
+          if (wantsGraphic && nextGraphics && nextGraphics.length > 0 && !(shouldOnlyDeleteLatest && deletedOne)) {
+            if (shouldOnlyDeleteLatest) {
+              const gIdx = findLastIdx(
+                nextGraphics,
+                (g) => matchesQuery(g.title) || matchesQuery(g.prompt)
+              );
+              if (gIdx >= 0) {
+                nextGraphics = nextGraphics.filter((_, idx) => idx !== gIdx);
+                removedItems += 1;
+                deletedOne = true;
+              }
+            } else {
+              const kept = nextGraphics.filter(
+                (g) => !(matchesQuery(g.title) || matchesQuery(g.prompt))
+              );
+              removedItems += nextGraphics.length - kept.length;
+              nextGraphics = kept;
+            }
+          }
+
+          if (wantsSong && nextSongs && nextSongs.length > 0 && !(shouldOnlyDeleteLatest && deletedOne)) {
+            if (shouldOnlyDeleteLatest) {
+              const sIdx = findLastIdx(
+                nextSongs,
+                (s) => matchesQuery(s.title) || matchesQuery(s.prompt)
+              );
+              if (sIdx >= 0) {
+                nextSongs = nextSongs.filter((_, idx) => idx !== sIdx);
+                removedItems += 1;
+                deletedOne = true;
+              }
+            } else {
+              const kept = nextSongs.filter(
+                (s) => !(matchesQuery(s.title) || matchesQuery(s.prompt))
+              );
+              removedItems += nextSongs.length - kept.length;
+              nextSongs = kept;
+            }
+          }
+
+          const updatedMsg: ChatMessage = {
+            ...m,
+            photos: nextPhotos && nextPhotos.length > 0 ? nextPhotos : undefined,
+            attachments: nextAtts && nextAtts.length > 0 ? nextAtts : undefined,
+            generatedImages: nextGraphics && nextGraphics.length > 0 ? nextGraphics : undefined,
+            generatedSongs: nextSongs && nextSongs.length > 0 ? nextSongs : undefined,
+          };
+          if (hasVisibleChatPayload(updatedMsg)) {
+            nextMsgsRev.push(updatedMsg);
+          }
+        }
+
+        const finalMsgs = nextMsgsRev.reverse();
+        if (finalMsgs.length > 0) {
+          nextConvs.push({ ...conv, messages: finalMsgs });
+        } else if (conv.id === activeConversationIdRef.current) {
+          setActiveConversationId(null);
+        }
+      }
+
+      if (removedItems > 0) {
+        setConversations(nextConvs);
+      }
+
+      if (wantsScan || (wantsPhoto && !deletedOne && visionScansRef.current.length > 0)) {
+        const currentScans = visionScansRef.current;
+        if (currentScans.length > 0) {
+          if (scope === 'all') {
+            removedItems += currentScans.length;
+            setVisionScans([]);
+          } else if (shouldOnlyDeleteLatest && !deletedOne) {
+            removedItems += 1;
+            setVisionScans((prev) => prev.slice(1));
+          } else if (query) {
+            const kept = currentScans.filter(
+              (s) => !(matchesQuery(s.sceneSummary) || matchesQuery(s.mode))
+            );
+            removedItems += currentScans.length - kept.length;
+            setVisionScans(kept);
+          }
+        }
+      }
+
+      return removedItems > 0
+        ? `Deleted ${removedItems} ${mediaType.replace('_', ' ')} item(s)`
+        : `Cleared ${mediaType.replace('_', ' ')} items (${scope})`;
+    }
+    if (name === 'get_current_location') {
+      const shouldRefresh = args.refresh !== false;
+      const nearbyCategory =
+        typeof args.nearbyCategory === 'string' && args.nearbyCategory.trim()
+          ? args.nearbyCategory.trim()
+          : undefined;
+      const openLocationTab = args.openLocationTab === true;
+      const shareLocation = args.shareLocation === true;
+
+      if (openLocationTab) {
+        setActiveView('location');
+      }
+
+      const existingLoc = currentLocationRef.current;
+      if (shareLocation && existingLoc) {
+        handleShareLocation(existingLoc);
+      }
+
+      if (shouldRefresh || !existingLoc || nearbyCategory) {
+        void refreshCurrentLocation({ nearbyCategory, silent: false }).then(
+          (fresh) => {
+            if (fresh && shareLocation && !existingLoc) {
+              handleShareLocation(fresh);
+            }
+          }
+        );
+      }
+
+      if (existingLoc) {
+        const summary = buildWhereAmISummary(existingLoc);
+        return nearbyCategory
+          ? `${summary} · Searching nearby ${nearbyCategory}`
+          : summary;
+      }
+      return nearbyCategory
+        ? `Locating live GPS & nearby ${nearbyCategory}...`
+        : 'Fetching your live GPS location & street address...';
+    }
+    return 'Action completed.';
+  };
+
+  const handleSearchPhotos = async (
+    query: string,
+    skipUserBubble = false
+  ) => {
+    const cleanQuery = query.trim();
+    if (!cleanQuery) return;
+
+    const now = Date.now();
+    const assistantMsgId = crypto.randomUUID();
+    const newMessages: ChatMessage[] = [];
+    if (!skipUserBubble) {
+      newMessages.push({
+        id: crypto.randomUUID(),
+        role: 'user',
+        content: cleanQuery,
+        createdAt: now,
+      });
+    }
+    newMessages.push({
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      createdAt: now + 1,
+      photosLoading: true,
+      isStreaming: true,
+    });
+
+    let targetConvId = activeConversationId;
+    if (!targetConvId || !conversations.some((c) => c.id === targetConvId)) {
+      targetConvId = crypto.randomUUID();
+      const newConv: Conversation = {
+        id: targetConvId,
+        title: makeThreadTitle(`Photos: ${cleanQuery}`),
+        updatedAt: now,
+        messages: newMessages,
+      };
+      setConversations((prev) => [newConv, ...prev]);
+      setActiveConversationId(targetConvId);
+    } else {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                title:
+                  c.messages.length === 0
+                    ? makeThreadTitle(`Photos: ${cleanQuery}`)
+                    : c.title,
+                updatedAt: now,
+                messages: [...c.messages, ...newMessages],
+              }
+            : c
+        )
+      );
+    }
+
+    setIsGenerating(true);
+    try {
+      const resp = await apiFetch('/api/photos/search', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: cleanQuery, limit: 4 }),
+      });
+      const data = (await resp.json()) as {
+        photos?: PhotoItem[];
+        error?: string;
+      };
+      if (!resp.ok) {
+        throw new Error(data.error || 'Photo search failed.');
+      }
+
+      const foundPhotos = Array.isArray(data.photos) ? data.photos : [];
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        content:
+                          foundPhotos.length > 0
+                            ? `Here are **${foundPhotos.length}** verified photos for **${cleanQuery}**. Click any photo to expand or download.`
+                            : `No verified public photos were found for **${cleanQuery}**. Try another subject name or switch to **SVG/PNG** mode to generate an illustration.`,
+                        photos: foundPhotos,
+                        photosLoading: false,
+                        isStreaming: false,
+                      }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+    } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : 'Unable to fetch photos.';
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        content: '',
+                        photosLoading: false,
+                        photosError: errMsg,
+                        isStreaming: false,
+                      }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleGenerateSvgImage = async (
+    prompt: string,
+    options?: {
+      title?: string;
+      aspectRatio?: ImageAspectRatio;
+      style?: string;
+      skipUserBubble?: boolean;
+    }
+  ) => {
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt) return;
+
+    const now = Date.now();
+    const aspectRatio: ImageAspectRatio = options?.aspectRatio || '1:1';
+    const dims =
+      aspectRatio === '16:9'
+        ? { width: 1280, height: 720 }
+        : aspectRatio === '4:3'
+          ? { width: 960, height: 720 }
+          : aspectRatio === '3:4'
+            ? { width: 720, height: 960 }
+            : { width: 800, height: 800 };
+
+    const imageId = crypto.randomUUID();
+    const assistantMsgId = crypto.randomUUID();
+    const pendingItem: GeneratedImageItem = {
+      id: imageId,
+      title: options?.title || makeThreadTitle(cleanPrompt),
+      prompt: cleanPrompt,
+      svg: '',
+      width: dims.width,
+      height: dims.height,
+      aspectRatio,
+      style: options?.style || 'illustration',
+      createdAt: now,
+      isLoading: true,
+    };
+
+    const newMessages: ChatMessage[] = [];
+    if (!options?.skipUserBubble) {
+      newMessages.push({
+        id: crypto.randomUUID(),
+        role: 'user',
+        content: cleanPrompt,
+        createdAt: now,
+      });
+    }
+    newMessages.push({
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      createdAt: now + 1,
+      generatedImages: [pendingItem],
+      isStreaming: true,
+    });
+
+    let targetConvId = activeConversationId;
+    if (!targetConvId || !conversations.some((c) => c.id === targetConvId)) {
+      targetConvId = crypto.randomUUID();
+      const newConv: Conversation = {
+        id: targetConvId,
+        title: makeThreadTitle(options?.title || cleanPrompt),
+        updatedAt: now,
+        messages: newMessages,
+      };
+      setConversations((prev) => [newConv, ...prev]);
+      setActiveConversationId(targetConvId);
+    } else {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                title:
+                  c.messages.length === 0
+                    ? makeThreadTitle(options?.title || cleanPrompt)
+                    : c.title,
+                updatedAt: now,
+                messages: [...c.messages, ...newMessages],
+              }
+            : c
+        )
+      );
+    }
+
+    setIsGenerating(true);
+    try {
+      const resp = await apiFetch('/api/image/svg', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: cleanPrompt,
+          title: options?.title,
+          aspectRatio,
+          style: options?.style || 'illustration',
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.svg) {
+        throw new Error(data.error || 'Failed to generate SVG/PNG artwork.');
+      }
+
+      const completedItem: GeneratedImageItem = {
+        id: imageId,
+        title: String(data.title || pendingItem.title),
+        prompt: cleanPrompt,
+        caption: data.caption ? String(data.caption) : undefined,
+        svg: String(data.svg),
+        width: Number(data.width) || dims.width,
+        height: Number(data.height) || dims.height,
+        aspectRatio: (data.aspectRatio as ImageAspectRatio) || aspectRatio,
+        style: data.style ? String(data.style) : options?.style,
+        createdAt: Date.now(),
+        isLoading: false,
+      };
+
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        content:
+                          completedItem.caption ||
+                          `Generated **${completedItem.title}** (${completedItem.aspectRatio}) — ready to preview and download in **PNG** and **SVG**.`,
+                        generatedImages: [completedItem],
+                        isStreaming: false,
+                      }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+    } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : 'Unable to generate SVG/PNG graphic.';
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        content: '',
+                        generatedImages: [
+                          {
+                            ...pendingItem,
+                            isLoading: false,
+                            error: errMsg,
+                          },
+                        ],
+                        isStreaming: false,
+                      }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleSingSong = async (
+    prompt: string,
+    options?: {
+      genre?: string;
+      language?: string;
+      mood?: string;
+      skipUserBubble?: boolean;
+    }
+  ) => {
+    const cleanPrompt = prompt.trim();
+    if (!cleanPrompt) return;
+
+    const now = Date.now();
+    const songId = crypto.randomUUID();
+    const assistantMsgId = crypto.randomUUID();
+    const pendingSong: GeneratedSongItem = {
+      id: songId,
+      title: makeThreadTitle(cleanPrompt),
+      prompt: cleanPrompt,
+      language: options?.language || 'Hindi / Hinglish',
+      genre: options?.genre || 'Bollywood',
+      mood: options?.mood || 'Warm',
+      tempoBpm: 92,
+      musicalKey: 'Am',
+      chordProgression: ['Am', 'F', 'C', 'G'],
+      lyrics: '',
+      vocalStyle: 'Warm melodic singer',
+      voiceName: profile.voiceName || 'Charon',
+      createdAt: now,
+      isLoading: true,
+    };
+
+    const newMessages: ChatMessage[] = [];
+    if (!options?.skipUserBubble) {
+      newMessages.push({
+        id: crypto.randomUUID(),
+        role: 'user',
+        content: cleanPrompt,
+        createdAt: now,
+      });
+    }
+    newMessages.push({
+      id: assistantMsgId,
+      role: 'assistant',
+      content: '',
+      createdAt: now + 1,
+      generatedSongs: [pendingSong],
+      isStreaming: true,
+    });
+
+    let targetConvId = activeConversationId;
+    if (!targetConvId || !conversations.some((c) => c.id === targetConvId)) {
+      targetConvId = crypto.randomUUID();
+      const newConv: Conversation = {
+        id: targetConvId,
+        title: makeThreadTitle(`Song: ${cleanPrompt}`),
+        updatedAt: now,
+        messages: newMessages,
+      };
+      setConversations((prev) => [newConv, ...prev]);
+      setActiveConversationId(targetConvId);
+    } else {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                title:
+                  c.messages.length === 0
+                    ? makeThreadTitle(`Song: ${cleanPrompt}`)
+                    : c.title,
+                updatedAt: now,
+                messages: [...c.messages, ...newMessages],
+              }
+            : c
+        )
+      );
+    }
+
+    setIsGenerating(true);
+    try {
+      const resp = await apiFetch('/api/sing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          prompt: cleanPrompt,
+          genre: options?.genre,
+          language: options?.language,
+          mood: options?.mood,
+          voiceName: profile.voiceName || 'Charon',
+        }),
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.audioBase64) {
+        throw new Error(data.error || 'Could not synthesize song.');
+      }
+
+      const completedSong: GeneratedSongItem = {
+        id: songId,
+        title: String(data.title || pendingSong.title),
+        prompt: cleanPrompt,
+        language: String(data.language || pendingSong.language),
+        genre: String(data.genre || pendingSong.genre),
+        mood: String(data.mood || pendingSong.mood),
+        tempoBpm: Number(data.tempoBpm) || 92,
+        musicalKey: String(data.musicalKey || 'Am'),
+        chordProgression: Array.isArray(data.chordProgression)
+          ? data.chordProgression.map(String)
+          : ['Am', 'F', 'C', 'G'],
+        lyrics: String(data.lyrics || ''),
+        vocalStyle: String(data.vocalStyle || ''),
+        voiceName: (data.voiceName as VoiceName) || profile.voiceName || 'Charon',
+        audioBase64: String(data.audioBase64),
+        mimeType: String(data.mimeType || 'audio/wav'),
+        autoPlay: true,
+        createdAt: Date.now(),
+        isLoading: false,
+      };
+
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        content: `Composed and singing **"${completedSong.title}"** (${completedSong.genre} · ${completedSong.tempoBpm} BPM).`,
+                        generatedSongs: [completedSong],
+                        isStreaming: false,
+                      }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+    } catch (err) {
+      const errMsg =
+        err instanceof Error ? err.message : 'Unable to sing right now.';
+      recordJarvisIncident({ source: 'voice', message: errMsg });
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMsgId
+                    ? {
+                        ...m,
+                        content: '',
+                        generatedSongs: [
+                          {
+                            ...pendingSong,
+                            isLoading: false,
+                            error: errMsg,
+                          },
+                        ],
+                        isStreaming: false,
+                      }
+                    : m
+                ),
+              }
+            : c
+        )
+      );
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleSendMessage = async (
+    text: string,
+    attachments: Attachment[],
+    options: { useWebSearch: boolean; thinkingMode: ThinkingMode },
+    overrideBase?: { convId: string; historyBeforeTurn: ChatMessage[]; reuseUserMsg?: ChatMessage }
+  ) => {
+    if (isGenerating) return;
+
+    const now = Date.now();
+    const userMessage: ChatMessage =
+      overrideBase?.reuseUserMsg || {
+        id: crypto.randomUUID(),
+        role: 'user',
+        content: text,
+        createdAt: now,
+        attachments: attachments.length > 0 ? attachments : undefined,
+      };
+
+    const assistantMessageId = crypto.randomUUID();
+    const assistantPlaceholder: ChatMessage = {
+      id: assistantMessageId,
+      role: 'assistant',
+      content: '',
+      createdAt: now + 1,
+      isStreaming: true,
+      toolActions: [],
+      sources: [],
+    };
+
+    let targetConvId = overrideBase?.convId || activeConversationId;
+    let historyBeforeTurn: ChatMessage[] = overrideBase?.historyBeforeTurn || [];
+
+    if (overrideBase) {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: now,
+                messages: [
+                  ...historyBeforeTurn,
+                  userMessage,
+                  assistantPlaceholder,
+                ],
+              }
+            : c
+        )
+      );
+    } else if (!targetConvId || !conversations.some((c) => c.id === targetConvId)) {
+      targetConvId = crypto.randomUUID();
+      const newConv: Conversation = {
+        id: targetConvId,
+        title: makeThreadTitle(text || attachments[0]?.name || 'New Chat'),
+        updatedAt: now,
+        messages: [userMessage, assistantPlaceholder],
+      };
+      setConversations((prev) => [newConv, ...prev]);
+      setActiveConversationId(targetConvId);
+    } else {
+      const existing = conversations.find((c) => c.id === targetConvId);
+      historyBeforeTurn = existing?.messages || [];
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                title:
+                  c.messages.length === 0
+                    ? makeThreadTitle(text || attachments[0]?.name || 'New Chat')
+                    : c.title,
+                updatedAt: now,
+                messages: [...c.messages, userMessage, assistantPlaceholder],
+              }
+            : c
+        )
+      );
+    }
+
+    const updateAssistantMessage = (
+      updater: (msg: ChatMessage) => ChatMessage
+    ) => {
+      setConversations((prev) =>
+        prev.map((c) =>
+          c.id === targetConvId
+            ? {
+                ...c,
+                updatedAt: Date.now(),
+                messages: c.messages.map((m) =>
+                  m.id === assistantMessageId ? updater(m) : m
+                ),
+              }
+            : c
+        )
+      );
+    };
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    setIsGenerating(true);
+
+    try {
+      const payloadMessages = [...historyBeforeTurn, userMessage].map((m) => ({
+        role: m.role,
+        content: m.content,
+        attachments: m.attachments?.map((a) => ({
+          name: a.name,
+          mimeType: a.mimeType,
+          dataBase64: a.dataBase64,
+        })),
+      }));
+
+      const googleWorkspace: GoogleWorkspaceSnapshot | undefined = !needsGoogleAuth
+        ? {
+            connectedEmail: googleUser?.email || googleUser?.displayName || undefined,
+            events: googleEvents,
+            emails: googleEmails,
+            tasks: googleTasks,
+          }
+        : undefined;
+
+      const liveScreenFrame = screenShare.isSharing
+        ? screenShare.captureFrame(1024, 0.78)
+        : null;
+
+      // Pre-fetch fresh GPS coordinates if the user is asking about their current location / nearby places
+      const asksLocation =
+        /\b(where am i|kahan|kaha|location|address|coordinates|gps|pincode|pin code|nearby|paas me|aas paas|nearest)\b/i.test(
+          text
+        );
+      const geoPolicy = systemPermissionsRef.current.find(
+        (p) => p.id === 'geolocation'
+      );
+      if (asksLocation && geoPolicy?.accessLevel === 'allow') {
+        await Promise.race([
+          refreshCurrentLocation({ silent: true }),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 4500)),
+        ]);
+      }
+
+      const response = await apiFetch('/api/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          messages: payloadMessages,
+          profile,
+          memories,
+          tasks,
+          notes,
+          contacts,
+          connectedApps,
+          smartDevices,
+          smartRoutines,
+          systemPermissions: systemPermissionsRef.current.map((p) => ({
+            id: p.id,
+            label: p.label,
+            accessLevel: p.accessLevel,
+            requireVoiceLock: p.requireVoiceLock,
+          })),
+          googleWorkspace,
+          currentLocation: currentLocationRef.current || undefined,
+          screenContext: {
+            activeView,
+            isScreenSharing: screenShare.isSharing,
+            displaySurface: screenShare.displaySurface || undefined,
+            visibleControls: collectVisibleScreenElements(35),
+            externalBridge: {
+              enabled: externalBridgeConfig.enabled,
+              targetOs: externalBridgeConfig.targetOs,
+              connected: externalBridgeConfig.connected,
+            },
+          },
+          liveScreenFrameBase64: liveScreenFrame?.base64,
+          useWebSearch: options.useWebSearch,
+          thinkingMode: options.thinkingMode,
+        }),
+      });
+
+      if (!response.ok || !response.body) {
+        throw new Error(`Server error (${response.status})`);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split('\n');
+        buffer = lines.pop() || '';
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data: ')) continue;
+
+          try {
+            const evt = JSON.parse(trimmed.slice(6)) as {
+              type: 'chunk' | 'tool_call' | 'sources' | 'error' | 'done';
+              text?: string;
+              name?: ToolAction['name'];
+              args?: Record<string, unknown>;
+              sources?: GroundingSource[];
+              message?: string;
+            };
+
+            if (evt.type === 'chunk' && evt.text) {
+              updateAssistantMessage((m) => ({
+                ...m,
+                content: m.content + evt.text,
+              }));
+            } else if (evt.type === 'tool_call' && evt.name && evt.args) {
+              const summary = executeToolAction(evt.name, evt.args);
+              const toolAction: ToolAction = {
+                id: crypto.randomUUID(),
+                name: evt.name,
+                summary,
+                args: evt.args,
+              };
+
+              let generatedGraphic: GeneratedImageItem | null = null;
+              if (
+                evt.name === 'generate_svg_image' &&
+                typeof evt.args.svg === 'string' &&
+                evt.args.svg.trim()
+              ) {
+                const rawRatio = String(evt.args.aspectRatio || '1:1');
+                const aspectRatio: ImageAspectRatio =
+                  rawRatio === '16:9' || rawRatio === '4:3' || rawRatio === '3:4'
+                    ? rawRatio
+                    : '1:1';
+                generatedGraphic = {
+                  id: crypto.randomUUID(),
+                  title: String(evt.args.title || 'Generated Graphic'),
+                  prompt: String(evt.args.prompt || ''),
+                  caption: evt.args.caption ? String(evt.args.caption) : undefined,
+                  svg: evt.args.svg,
+                  width: Number(evt.args.width) || 800,
+                  height: Number(evt.args.height) || 800,
+                  aspectRatio,
+                  style: evt.args.style ? String(evt.args.style) : undefined,
+                  createdAt: Date.now(),
+                  isLoading: false,
+                };
+              }
+
+              const fetchedPhotos =
+                evt.name === 'search_photos' && Array.isArray(evt.args.photos)
+                  ? (evt.args.photos as PhotoItem[])
+                  : null;
+
+              let generatedSong: GeneratedSongItem | null = null;
+              if (
+                evt.name === 'sing_song' &&
+                typeof evt.args.audioBase64 === 'string' &&
+                evt.args.audioBase64.trim()
+              ) {
+                generatedSong = {
+                  id: crypto.randomUUID(),
+                  title: String(evt.args.title || 'Jarvis Melody'),
+                  prompt: String(evt.args.prompt || ''),
+                  language: String(evt.args.language || 'Hindi / Hinglish'),
+                  genre: String(evt.args.genre || 'Acoustic Pop'),
+                  mood: String(evt.args.mood || 'Warm'),
+                  tempoBpm: Number(evt.args.tempoBpm) || 92,
+                  musicalKey: String(evt.args.musicalKey || 'Am'),
+                  chordProgression: Array.isArray(evt.args.chordProgression)
+                    ? evt.args.chordProgression.map(String)
+                    : ['Am', 'F', 'C', 'G'],
+                  lyrics: String(evt.args.lyrics || ''),
+                  vocalStyle: String(evt.args.vocalStyle || ''),
+                  voiceName:
+                    (evt.args.voiceName as VoiceName) || profile.voiceName || 'Charon',
+                  audioBase64: evt.args.audioBase64,
+                  mimeType: String(evt.args.mimeType || 'audio/wav'),
+                  autoPlay: true,
+                  createdAt: Date.now(),
+                  isLoading: false,
+                };
+              }
+
+              let resolvedLocation: LocationSnapshot | undefined = undefined;
+              if (evt.name === 'get_current_location') {
+                const nearbyCat =
+                  typeof evt.args.nearbyCategory === 'string' &&
+                  evt.args.nearbyCategory.trim()
+                    ? evt.args.nearbyCategory.trim()
+                    : undefined;
+                if (currentLocationRef.current && !nearbyCat) {
+                  resolvedLocation = currentLocationRef.current;
+                }
+                void refreshCurrentLocation({
+                  nearbyCategory: nearbyCat,
+                  silent: true,
+                }).then((freshLoc) => {
+                  if (!freshLoc) return;
+                  updateAssistantMessage((m) => ({
+                    ...m,
+                    location: freshLoc,
+                  }));
+                });
+              }
+
+              updateAssistantMessage((m) => ({
+                ...m,
+                toolActions: [...(m.toolActions || []), toolAction],
+                location: resolvedLocation ?? m.location,
+                generatedImages: generatedGraphic
+                  ? [...(m.generatedImages || []), generatedGraphic]
+                  : m.generatedImages,
+                generatedSongs: generatedSong
+                  ? [...(m.generatedSongs || []), generatedSong]
+                  : m.generatedSongs,
+                photos:
+                  fetchedPhotos && fetchedPhotos.length > 0
+                    ? [...(m.photos || []), ...fetchedPhotos]
+                    : m.photos,
+              }));
+            } else if (evt.type === 'sources' && evt.sources) {
+              updateAssistantMessage((m) => ({
+                ...m,
+                sources: evt.sources,
+              }));
+            } else if (evt.type === 'error') {
+              const errMsg = evt.message || 'Unable to complete response.';
+              recordJarvisIncident({ source: 'api', message: errMsg });
+              updateAssistantMessage((m) => ({
+                ...m,
+                content: errMsg,
+                isError: true,
+                isStreaming: false,
+              }));
+            } else if (evt.type === 'done') {
+              updateAssistantMessage((m) => ({
+                ...m,
+                isStreaming: false,
+              }));
+            }
+          } catch {
+            // Ignore partial JSON lines
+          }
+        }
+      }
+    } catch (err) {
+      if ((err as Error).name === 'AbortError') {
+        updateAssistantMessage((m) => ({
+          ...m,
+          content: m.content || 'Stopped.',
+          isStreaming: false,
+        }));
+      } else {
+        const errMsg =
+          err instanceof Error
+            ? err.message
+            : 'Failed to reach assistant server.';
+        recordJarvisIncident({ source: 'api', message: errMsg });
+        updateAssistantMessage((m) => ({
+          ...m,
+          content: errMsg,
+          isError: true,
+          isStreaming: false,
+        }));
+      }
+    } finally {
+      setIsGenerating(false);
+      abortControllerRef.current = null;
+      updateAssistantMessage((m) => ({ ...m, isStreaming: false }));
+    }
+  };
+
+  const handleStopGenerating = () => {
+    abortControllerRef.current?.abort();
+  };
+
+  const handleRegenerateLast = (options: {
+    useWebSearch: boolean;
+    thinkingMode: ThinkingMode;
+  }) => {
+    if (isGenerating || !activeConversation) return;
+    const msgs = activeConversation.messages;
+    const lastUserIdx = [...msgs]
+      .reverse()
+      .findIndex((m) => m.role === 'user');
+    if (lastUserIdx === -1) return;
+    const actualUserIdx = msgs.length - 1 - lastUserIdx;
+    const targetUserMsg = msgs[actualUserIdx];
+    const historyBefore = msgs.slice(0, actualUserIdx);
+    void handleSendMessage(
+      targetUserMsg.content,
+      targetUserMsg.attachments || [],
+      options,
+      {
+        convId: activeConversation.id,
+        historyBeforeTurn: historyBefore,
+        reuseUserMsg: targetUserMsg,
+      }
+    );
+  };
+
+  const contextTitle =
+    activeView === 'chat'
+      ? activeConversation?.title || profile.assistantName || 'Jarvis'
+      : activeView === 'voice'
+        ? `${profile.assistantName || 'Jarvis'} · Live Voice`
+        : activeView === 'vision'
+          ? 'Vision & Neural CV'
+          : activeView === 'location'
+            ? 'Live GPS Location'
+            : activeView === 'home'
+              ? 'Smart Home & IoT'
+              : activeView === 'apps'
+                ? 'Connected Apps'
+                : activeView === 'calls'
+                  ? 'Calls & Contacts'
+                  : activeView === 'google'
+                    ? 'Google Workspace'
+                    : activeView === 'workspace'
+                      ? 'Tasks & Notes'
+                      : activeView === 'permissions'
+                        ? 'Security & Permissions'
+                        : 'Memory & Persona';
+
+  const googleWorkspaceSnapshot: GoogleWorkspaceSnapshot | undefined =
+    !needsGoogleAuth
+      ? {
+          connectedEmail:
+            googleUser?.email || googleUser?.displayName || undefined,
+          events: googleEvents,
+          emails: googleEmails,
+          tasks: googleTasks,
+        }
+      : undefined;
+
+  const openTasksCount = tasks.filter((t) => !t.completed).length;
+  const connectedAppsCount = connectedApps.filter((a) => a.enabled).length;
+  const cameraPolicyLevel =
+    systemPermissions.find((p) => p.id === 'camera')?.accessLevel || 'allow';
+  const geolocationPolicyLevel =
+    systemPermissions.find((p) => p.id === 'geolocation')?.accessLevel || 'allow';
+
+  return (
+    <div className="h-screen w-screen overflow-hidden flex hud-canvas text-zinc-900 dark:text-zinc-100">
+      <Sidebar
+        conversations={conversations}
+        activeConversationId={activeConversationId}
+        onSelectConversation={handleSelectConversation}
+        onNewChat={handleNewChat}
+        onDeleteConversation={handleDeleteConversation}
+        onClearAllConversations={handleDeleteAllConversations}
+        profile={profile}
+        theme={theme}
+        onToggleTheme={() =>
+          setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+        }
+        onOpenProfile={() => setActiveView('memory')}
+        activeView={activeView}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0 h-full">
+        <Header
+          activeView={activeView}
+          onChangeView={setActiveView}
+          contextTitle={contextTitle}
+          openTasksCount={openTasksCount}
+          memoryCount={memories.length}
+          onNewChat={handleNewChat}
+          onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+        />
+
+        {activeView !== 'voice' &&
+          (profile.alwaysActive !== false || voiceHudState.status !== 'idle') && (
+            <div className="h-9 shrink-0 px-4 sm:px-6 border-b border-zinc-200/80 dark:border-sky-500/20 bg-white/80 dark:bg-[#070E18]/90 backdrop-blur-md flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <JarvisCore
+                  size="xs"
+                  micLevel={voiceHudState.micLevel}
+                  aiLevel={voiceHudState.aiLevel}
+                  active={voiceHudState.status === 'active'}
+                  label={profile.assistantName || 'Jarvis'}
+                  onClick={() => setActiveView('voice')}
+                />
+                <span className="font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 truncate">
+                  {voiceHudState.voiceGateStatus === 'rejected'
+                    ? 'Other voice blocked · Owner only'
+                    : voiceHudState.voiceGateStatus === 'verifying'
+                      ? 'Verifying owner voice...'
+                      : voiceHudState.status === 'active'
+                        ? voiceHudState.aiLevel > 0.05
+                          ? `${profile.assistantName || 'Jarvis'} speaking`
+                          : voiceHudState.isMuted
+                            ? 'Always Active · Muted'
+                            : profile.voiceLockEnabled && profile.ownerVoicePrint
+                              ? 'My Voice Only · Listening'
+                              : 'Always Active · Listening'
+                        : voiceHudState.needsGesture
+                          ? 'Always Active · Tap Activate'
+                          : voiceHudState.isReconnecting ||
+                              voiceHudState.status === 'connecting'
+                            ? 'Reconnecting live voice...'
+                            : voiceHudState.status === 'error'
+                              ? 'Voice paused · Tap Activate'
+                              : 'Always Active · Standby'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (profile.ownerVoicePrint?.audioBase64) {
+                      setProfile((p) => ({
+                        ...p,
+                        voiceLockEnabled: !p.voiceLockEnabled,
+                      }));
+                    } else {
+                      setActiveView('voice');
+                    }
+                  }}
+                  title={
+                    profile.ownerVoicePrint
+                      ? profile.voiceLockEnabled
+                        ? 'Owner Voice Lock ON (Sirf aapki awaaz sunega) — Tap to pause'
+                        : 'Owner Voice Lock OFF — Tap to enable'
+                      : 'Set up My Voice Only lock (4.5s)'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    voiceHudState.voiceGateStatus === 'rejected'
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : profile.voiceLockEnabled && profile.ownerVoicePrint
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                        : 'border-zinc-200 dark:border-sky-500/25 text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10'
+                  }`}
+                >
+                  {voiceHudState.voiceGateStatus === 'rejected' ? (
+                    <>
+                      <ShieldAlert className="w-3 h-3" />
+                      <span className="hidden sm:inline">Blocked</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-3 h-3" />
+                      <span className="hidden sm:inline">
+                        {profile.ownerVoicePrint
+                          ? profile.voiceLockEnabled
+                            ? 'My Voice'
+                            : 'Lock Off'
+                          : 'Voice Lock'}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {voiceHudState.status === 'active' ? (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceMuteTick((t) => t + 1)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      voiceHudState.isMuted
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300'
+                        : 'border-zinc-200 dark:border-sky-500/30 bg-zinc-50 dark:bg-sky-500/10 text-zinc-700 dark:text-sky-200 hover:bg-zinc-100 dark:hover:bg-sky-500/20'
+                    }`}
+                  >
+                    {voiceHudState.isMuted ? (
+                      <>
+                        <MicOff className="w-3 h-3" />
+                        <span>Unmute</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3 h-3" />
+                        <span>Mute</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceActivateTick((t) => t + 1)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-medium transition-colors whitespace-nowrap"
+                  >
+                    <Mic className="w-3 h-3" />
+                    <span>Activate</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    screenShare.isSharing
+                      ? screenShare.stopScreenShare()
+                      : void screenShare.startScreenShare()
+                  }
+                  disabled={screenPolicyLevel === 'deny'}
+                  title={
+                    screenShare.isSharing
+                      ? 'Stop live screen share'
+                      : 'Give Jarvis screen access'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+                    screenShare.isSharing
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                      : 'text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10'
+                  }`}
+                >
+                  {screenShare.isSharing ? (
+                    <>
+                      <MonitorOff className="w-3 h-3" />
+                      <span className="hidden sm:inline">Screen Live</span>
+                    </>
+                  ) : (
+                    <>
+                      <Monitor className="w-3 h-3" />
+                      <span className="hidden sm:inline">Share Screen</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLockScreenOpen(true)}
+                  title="Open OLED Lock Screen Mode"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10 transition-colors whitespace-nowrap"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span className="hidden sm:inline">Lock HUD</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView('voice')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 transition-colors whitespace-nowrap"
+                >
+                  <AudioLines className="w-3 h-3" />
+                  <span>Voice</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+        {screenShare.error && (
+          <div className="px-4 sm:px-6 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300 shrink-0">
+            <span>{screenShare.error}</span>
+            <button
+              type="button"
+              onClick={screenShare.clearError}
+              aria-label="Dismiss screen share error"
+              className="p-0.5 rounded hover:bg-amber-500/20 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {activeView === 'chat' && (
+          <ChatView
+            messages={activeConversation?.messages || []}
+            isGenerating={isGenerating}
+            onSendMessage={handleSendMessage}
+            onGenerateGraphic={(prompt, opts) =>
+              void handleGenerateSvgImage(prompt, opts)
+            }
+            onSearchPhotos={(query) => void handleSearchPhotos(query)}
+            onRegenerateLast={handleRegenerateLast}
+            onStopGenerating={handleStopGenerating}
+            profile={profile}
+            connectedAppsCount={connectedAppsCount}
+            smartDevicesCount={smartDevices.length}
+            memoriesCount={memories.length}
+            openTasksCount={openTasksCount}
+            onOpenMemoryView={() => setActiveView('memory')}
+            onOpenVoiceView={() => setActiveView('voice')}
+            onOpenLocationView={() => setActiveView('location')}
+            onShareLocation={(loc) => handleShareLocation(loc)}
+            onToggleAutoSpeak={() =>
+              setProfile((p) => ({ ...p, autoSpeak: !p.autoSpeak }))
+            }
+            onToggleVoiceLock={() =>
+              setProfile((p) => ({
+                ...p,
+                voiceLockEnabled: !p.voiceLockEnabled,
+              }))
+            }
+            onToggleAlwaysActive={() =>
+              setProfile((p) => ({
+                ...p,
+                alwaysActive: p.alwaysActive === false ? true : false,
+              }))
+            }
+            isScreenSharing={screenShare.isSharing}
+            screenPermissionLevel={screenPolicyLevel}
+            onToggleScreenShare={() =>
+              screenShare.isSharing
+                ? screenShare.stopScreenShare()
+                : void screenShare.startScreenShare()
+            }
+            onCaptureScreenFrame={screenShare.captureFrame}
+            onAutoFixError={handleAutoFixFromError}
+            onSingSong={(prompt, opts) => void handleSingSong(prompt, opts)}
+            activeConversationTitle={activeConversation?.title}
+            onDeleteActiveChat={
+              activeConversation
+                ? () => handleDeleteConversation(activeConversation.id)
+                : undefined
+            }
+            onClearAllChats={
+              conversations.length > 0 ? handleDeleteAllConversations : undefined
+            }
+            onDeleteAllMediaInChat={
+              activeConversation ? handleDeleteAllMediaInActiveChat : undefined
+            }
+            onDeleteMessage={handleDeleteMessage}
+            onDeleteAttachment={handleDeleteAttachment}
+            onDeletePhoto={handleDeleteChatPhoto}
+            onDeleteAllPhotosInMessage={handleDeleteAllPhotosInMessage}
+            onDeleteGeneratedImage={handleDeleteGeneratedImage}
+            onDeleteGeneratedSong={handleDeleteGeneratedSong}
+          />
+        )}
+
+        {(activeView === 'voice' || profile.alwaysActive !== false) && (
+          <LiveVoiceView
+            isVisible={activeView === 'voice'}
+            profile={profile}
+            memories={memories}
+            tasks={tasks}
+            notes={notes}
+            contacts={contacts}
+            connectedApps={connectedApps}
+            smartDevices={smartDevices}
+            smartRoutines={smartRoutines}
+            systemPermissions={systemPermissions}
+            cameraPermissionLevel={cameraPolicyLevel}
+            screenPermissionLevel={screenPolicyLevel}
+            activeView={activeView}
+            isScreenSharing={screenShare.isSharing}
+            screenStream={screenShare.stream}
+            screenDisplaySurface={screenShare.displaySurface}
+            onStartScreenShare={screenShare.startScreenShare}
+            onStopScreenShare={() => screenShare.stopScreenShare()}
+            onCaptureScreenFrame={screenShare.captureFrame}
+            externalBridge={{
+              enabled: externalBridgeConfig.enabled,
+              targetOs: externalBridgeConfig.targetOs,
+              connected: externalBridgeConfig.connected,
+            }}
+            googleWorkspace={googleWorkspaceSnapshot}
+            currentLocation={currentLocation}
+            muteToggleTick={voiceMuteTick}
+            activateTick={voiceActivateTick}
+            onVoiceStateChange={setVoiceHudState}
+            onOpenLockScreen={() => setLockScreenOpen(true)}
+            onRecordVisionAudit={(action, outcome, detail) =>
+              recordPermissionAudit('camera', 'user', action, outcome, detail)
+            }
+            onToolAction={executeToolAction}
+            onUpdateProfile={setProfile}
+          />
+        )}
+
+        {activeView === 'vision' && (
+          <VisionView
+            scans={visionScans}
+            cameraPermissionLevel={cameraPolicyLevel}
+            screenPermissionLevel={screenPolicyLevel}
+            isScreenSharing={screenShare.isSharing}
+            screenStream={screenShare.stream}
+            screenDisplaySurface={screenShare.displaySurface}
+            screenShareError={screenShare.error}
+            onStartScreenShare={screenShare.startScreenShare}
+            onStopScreenShare={() => screenShare.stopScreenShare()}
+            pendingTrigger={pendingVisionTrigger}
+            onConsumeTrigger={() => setPendingVisionTrigger(null)}
+            onAddScan={(scan) =>
+              setVisionScans((prev) => [scan, ...prev].slice(0, 20))
+            }
+            onDeleteScan={handleDeleteVisionScan}
+            onClearScans={() => setVisionScans([])}
+            onSaveNote={(title, content) => handleAddNote(title, content)}
+            onSendToChat={(summaryText) => {
+              setActiveView('chat');
+              void handleSendMessage(summaryText, [], {
+                useWebSearch: false,
+                thinkingMode: 'smart',
+              });
+            }}
+            onRecordAudit={(action, outcome, detail) =>
+              recordPermissionAudit('camera', 'user', action, outcome, detail)
+            }
+            onOpenPermissions={() => setActiveView('permissions')}
+            onRefreshBrowserPermissions={refreshBrowserHardwareStatus}
+          />
+        )}
+
+        {activeView === 'location' && (
+          <LocationView
+            location={currentLocation}
+            isLocating={isLocating}
+            isSearchingNearby={isSearchingNearby}
+            activeNearbyCategory={activeNearbyCategory}
+            locationError={locationError}
+            liveTrackingEnabled={liveTrackingEnabled}
+            geolocationPolicyLevel={geolocationPolicyLevel}
+            browserGeolocationState={browserPermissions.geolocation}
+            onRefreshLocation={() => void refreshCurrentLocation()}
+            onToggleLiveTracking={() =>
+              setLiveTrackingEnabled((v) => !v)
+            }
+            onSearchNearby={(cat) => void handleSearchNearbyPlaces(cat)}
+            onShareLocation={() => handleShareLocation()}
+            onAskJarvisHere={() => {
+              setActiveView('chat');
+              void handleSendMessage(
+                'Mai abhi kahan hoon aur mere aas-paas kya khaas jagah hai?',
+                [],
+                { useWebSearch: true, thinkingMode: 'smart' }
+              );
+            }}
+            onOpenPermissions={() => setActiveView('permissions')}
+          />
+        )}
+
+        {activeView === 'home' && (
+          <SmartHomeView
+            devices={smartDevices}
+            routines={smartRoutines}
+            hubConfig={smartHubConfig}
+            hubSecrets={smartHubSecrets}
+            onUpdateHubConfig={setSmartHubConfig}
+            onUpdateHubSecrets={setSmartHubSecrets}
+            onCommandDevice={(id, action, val, colorHex) => {
+              handleExecuteSmartDeviceCommand(id, action, val, colorHex);
+            }}
+            onAddDevice={(dev) => setSmartDevices((prev) => [dev, ...prev])}
+            onImportDevices={(incoming) =>
+              setSmartDevices((prev) => {
+                const existingByExt = new Map(
+                  prev.map((d) => [d.externalId || d.id, d])
+                );
+                for (const item of incoming) {
+                  existingByExt.set(item.externalId || item.id, item);
+                }
+                return Array.from(existingByExt.values());
+              })
+            }
+            onDeleteDevice={(id) =>
+              setSmartDevices((prev) => prev.filter((d) => d.id !== id))
+            }
+            onRunRoutine={(id) => {
+              handleRunSmartRoutine(id, false);
+            }}
+            onAddRoutine={(rt) => setSmartRoutines((prev) => [rt, ...prev])}
+            onToggleRoutine={(id) =>
+              setSmartRoutines((prev) =>
+                prev.map((r) =>
+                  r.id === id ? { ...r, enabled: !r.enabled } : r
+                )
+              )
+            }
+            onToggleRoutineSchedule={(id) =>
+              setSmartRoutines((prev) =>
+                prev.map((r) =>
+                  r.id === id
+                    ? { ...r, scheduleEnabled: !r.scheduleEnabled }
+                    : r
+                )
+              )
+            }
+            onDeleteRoutine={(id) =>
+              setSmartRoutines((prev) => prev.filter((r) => r.id !== id))
+            }
+            onLoadSampleHome={() => {
+              const sampleDevs = buildSampleSmartDevices();
+              const sampleRoutines = buildSampleSmartRoutines(sampleDevs);
+              setSmartDevices(sampleDevs);
+              setSmartRoutines(sampleRoutines);
+            }}
+          />
+        )}
+
+        {activeView === 'apps' && (
+          <ConnectedAppsView
+            apps={connectedApps}
+            googleUser={googleUser}
+            needsGoogleAuth={needsGoogleAuth}
+            isSyncingGoogle={isSyncingContacts}
+            externalBridgeConfig={externalBridgeConfig}
+            externalBridgeSecrets={externalBridgeSecrets}
+            initialPairCode={initialBridgePairCode}
+            onConsumeInitialPairCode={() => setInitialBridgePairCode(null)}
+            onUpdateExternalBridge={setExternalBridgeConfig}
+            onUpdateExternalBridgeSecrets={setExternalBridgeSecrets}
+            onTestExternalBridge={handleTestExternalBridge}
+            onQuickTestExternalAction={handleDispatchExternalCommand}
+            onToggleApp={(id) =>
+              setStoredApps((prev) =>
+                mergeDefaultConnectedApps(prev).map((app) =>
+                  app.id === id ? { ...app, enabled: !app.enabled } : app
+                )
+              )
+            }
+            onEnableAllApps={() =>
+              setStoredApps((prev) =>
+                mergeDefaultConnectedApps(prev).map((app) => ({
+                  ...app,
+                  enabled: true,
+                }))
+              )
+            }
+            onAddCustomApp={(input) =>
+              setStoredApps((prev) => [
+                ...mergeDefaultConnectedApps(prev),
+                {
+                  id: `custom_${crypto.randomUUID().slice(0, 8)}`,
+                  name: input.name,
+                  category: 'custom',
+                  description:
+                    input.description || `Custom shortcut for ${input.name}.`,
+                  enabled: true,
+                  isCustom: true,
+                  launchUrl: input.launchUrl,
+                  searchUrlTemplate: input.searchUrlTemplate,
+                },
+              ])
+            }
+            onDeleteCustomApp={(id) =>
+              setStoredApps((prev) =>
+                mergeDefaultConnectedApps(prev).filter((app) => app.id !== id)
+              )
+            }
+            onConnectGoogle={handleConnectGoogleContacts}
+            onOpenGoogleView={() => setActiveView('google')}
+          />
+        )}
+
+        {activeView === 'calls' && (
+          <CallsView
+            contacts={contacts}
+            callLogs={callLogs}
+            googleUser={googleUser}
+            needsGoogleAuth={needsGoogleAuth}
+            isSyncingContacts={isSyncingContacts}
+            contactSyncStatus={contactSyncStatus}
+            onConnectGoogleContacts={handleConnectGoogleContacts}
+            onSyncGoogleContacts={handleSyncGoogleContacts}
+            onDisconnectGoogle={handleDisconnectGoogle}
+            onImportContactsBulk={handleImportContactsBulk}
+            onReportContactError={(message) =>
+              setContactSyncStatus({ type: 'error', message })
+            }
+            onAddContact={handleAddContact}
+            onDeleteContact={(id) =>
+              setContacts((prev) => prev.filter((c) => c.id !== id))
+            }
+            onPlaceCall={handlePlaceCall}
+          />
+        )}
+
+        {activeView === 'google' && (
+          <GoogleWorkspaceView
+            googleUser={googleUser}
+            needsGoogleAuth={needsGoogleAuth}
+            isSyncing={isSyncingContacts}
+            syncStatus={contactSyncStatus}
+            events={googleEvents}
+            emails={googleEmails}
+            googleTasks={googleTasks}
+            contactsCount={contacts.length}
+            onConnectGoogle={handleConnectGoogleContacts}
+            onSyncAll={handleSyncGoogleContacts}
+            onDisconnectGoogle={handleDisconnectGoogle}
+            onRequestAction={setPendingGoogleAction}
+            onOpenCalls={() => setActiveView('calls')}
+          />
+        )}
+
+        {activeView === 'workspace' && (
+          <TasksNotesView
+            tasks={tasks}
+            notes={notes}
+            onAddTask={handleAddTask}
+            onToggleTask={(id) =>
+              setTasks((prev) =>
+                prev.map((t) =>
+                  t.id === id ? { ...t, completed: !t.completed } : t
+                )
+              )
+            }
+            onDeleteTask={(id) =>
+              setTasks((prev) => prev.filter((t) => t.id !== id))
+            }
+            onAddNote={handleAddNote}
+            onUpdateNote={handleUpdateNote}
+            onDeleteNote={(id) =>
+              setNotes((prev) => prev.filter((n) => n.id !== id))
+            }
+          />
+        )}
+
+        {activeView === 'memory' && (
+          <MemoryPersonaView
+            profile={profile}
+            onUpdateProfile={setProfile}
+            memories={memories}
+            onAddMemory={handleAddMemory}
+            onDeleteMemory={(id) =>
+              setMemories((prev) => prev.filter((m) => m.id !== id))
+            }
+            onClearMemories={() => setMemories([])}
+          />
+        )}
+
+        {activeView === 'permissions' && (
+          <PermissionsView
+            policies={systemPermissions}
+            browserPermissions={browserPermissions}
+            auditLog={permissionAuditLog}
+            hasOwnerVoicePrint={Boolean(profile.ownerVoicePrint?.audioBase64)}
+            onUpdatePolicy={handleUpdatePermissionPolicy}
+            onLockdownSensitive={handleLockdownSensitive}
+            onResetDefaults={() => setStoredPermissions(DEFAULT_SYSTEM_PERMISSIONS)}
+            onRefreshBrowserStatus={refreshBrowserHardwareStatus}
+            onExportWorkspace={handleExportWorkspaceSnapshot}
+            onClearAuditLog={() => setPermissionAuditLog([])}
+            onOpenVoiceSetup={() => setActiveView('voice')}
+            activeSection={permissionsSection}
+            onChangeSection={setPermissionsSection}
+            incidents={selfHealIncidents}
+            diagnosticChecks={diagnosticChecks}
+            serverHealth={serverHealth}
+            lastHealReport={lastHealReport}
+            aiAdvice={aiRepairAdvice}
+            isHealing={isHealing}
+            isProbingServer={isProbingServer}
+            isAnalyzingAi={isAnalyzingAi}
+            onRunDiagnostics={(probe) => void runFullDiagnostics(Boolean(probe))}
+            onAutoRepairAll={() => void runRepairActions('all')}
+            onRunRepairActions={(ids) => void runRepairActions(ids)}
+            onAskAiDiagnosis={() => void runAiRootCauseDiagnosis()}
+            onClearIncidents={clearJarvisIncidents}
+          />
+        )}
+      </div>
+      <CallScreenOverlay
+        call={lastCallDispatch}
+        onClose={() => setLastCallDispatch(null)}
+        onRedial={triggerNativeDial}
+      />
+      <AppLaunchOverlay
+        launch={pendingAppLaunch}
+        onClose={() => setPendingAppLaunch(null)}
+      />
+      <GoogleConfirmDialog
+        action={pendingGoogleAction}
+        isSubmitting={isApplyingGoogleAction}
+        onConfirm={handleConfirmGoogleAction}
+        onCancel={() => setPendingGoogleAction(null)}
+      />
+      <PermissionPromptDialog
+        prompt={pendingPermissionPrompt}
+        onDecision={(decision) => {
+          const current = pendingPermissionPrompt;
+          if (!current) return;
+          setPendingPermissionPrompt(null);
+          if (decision === 'deny') {
+            recordPermissionAudit(
+              current.permissionId,
+              'user',
+              current.toolName,
+              'blocked',
+              'Denied by user prompt'
+            );
+            return;
+          }
+          if (decision === 'always_allow') {
+            handleUpdatePermissionPolicy(current.permissionId, {
+              accessLevel: 'allow',
+            });
+          }
+          executeToolAction(current.toolName, current.toolArgs, true);
+        }}
+      />
+      <LockScreenOverlay
+        isOpen={lockScreenOpen}
+        assistantName={profile.assistantName || 'Jarvis'}
+        status={voiceHudState.status}
+        isMuted={voiceHudState.isMuted}
+        micLevel={voiceHudState.micLevel}
+        aiLevel={voiceHudState.aiLevel}
+        voiceLockEnabled={Boolean(
+          profile.voiceLockEnabled && profile.ownerVoicePrint
+        )}
+        isReconnecting={voiceHudState.isReconnecting}
+        needsGesture={voiceHudState.needsGesture}
+        latestTranscript={voiceHudState.latestTranscript}
+        onToggleMute={() => setVoiceMuteTick((t) => t + 1)}
+        onActivate={() => setVoiceActivateTick((t) => t + 1)}
+        onUnlock={() => setLockScreenOpen(false)}
+      />
+      <ScreenControlOverlay
+        isSharing={screenShare.isSharing}
+        stream={screenShare.stream}
+        displaySurface={screenShare.displaySurface}
+        resolution={screenShare.resolution}
+        targetHint={screenTargetHint}
+        onDismissHint={() => setScreenTargetHint(null)}
+        onInspectScreen={() => {
+          setPendingVisionTrigger({
+            id: crypto.randomUUID(),
+            mode: 'describe',
+            source: 'screen',
+          });
+          setActiveView('vision');
+        }}
+        onStopSharing={() => screenShare.stopScreenShare()}
+      />
+      <OfflineIndicator />
+    </div>
+  );
+}

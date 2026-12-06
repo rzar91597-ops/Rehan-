@@ -1,0 +1,298 @@
+export function mergeFloat32Chunks(chunks: Float32Array[]): Float32Array {
+  let totalLength = 0;
+  for (const chunk of chunks) {
+    totalLength += chunk.length;
+  }
+  const merged = new Float32Array(totalLength);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.length;
+  }
+  return merged;
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function float32ChunksToInt16Base64(chunks: Float32Array[]): string {
+  const merged = mergeFloat32Chunks(chunks);
+  const int16 = new Int16Array(merged.length);
+  for (let i = 0; i < merged.length; i++) {
+    const s = Math.max(-1, Math.min(1, merged[i]));
+    int16[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+  }
+  return uint8ArrayToBase64(new Uint8Array(int16.buffer));
+}
+
+export function encodePcm16ToWavBase64(
+  chunks: Float32Array[],
+  sampleRate = 16000
+): string {
+  const merged = mergeFloat32Chunks(chunks);
+  const dataLength = merged.length * 2;
+  const buffer = new ArrayBuffer(44 + dataLength);
+  const view = new DataView(buffer);
+
+  const writeString = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + dataLength, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true); // Byte rate
+  view.setUint16(32, 2, true); // Block align
+  view.setUint16(34, 16, true); // Bits per sample
+  writeString(36, 'data');
+  view.setUint32(40, dataLength, true);
+
+  let byteOffset = 44;
+  for (let i = 0; i < merged.length; i++) {
+    const s = Math.max(-1, Math.min(1, merged[i]));
+    view.setInt16(byteOffset, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    byteOffset += 2;
+  }
+
+  return uint8ArrayToBase64(new Uint8Array(buffer));
+}
+
+export function resampleFloat32(
+  samples: Float32Array,
+  fromSampleRate: number,
+  toSampleRate = 16000
+): Float32Array {
+  if (
+    !fromSampleRate ||
+    fromSampleRate <= 0 ||
+    Math.abs(fromSampleRate - toSampleRate) < 50 ||
+    samples.length === 0
+  ) {
+    return samples;
+  }
+  const ratio = fromSampleRate / toSampleRate;
+  const newLength = Math.max(1, Math.round(samples.length / ratio));
+  const result = new Float32Array(newLength);
+  for (let i = 0; i < newLength; i++) {
+    const srcIndex = i * ratio;
+    const low = Math.floor(srcIndex);
+    const high = Math.min(samples.length - 1, low + 1);
+    const frac = srcIndex - low;
+    result[i] = samples[low] * (1 - frac) + samples[high] * frac;
+  }
+  return result;
+}
+
+export function hasAudibleSpeech(
+  samples: Float32Array,
+  sampleRate = 16000
+): boolean {
+  const minSamples = Math.max(4000, Math.round(sampleRate * 0.35));
+  if (samples.length < minSamples) return false;
+  let voicedSamples = 0;
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i];
+    const abs = Math.abs(v);
+    sumSq += v * v;
+    if (abs > peak) peak = abs;
+    if (abs > 0.02) {
+      voicedSamples++;
+    }
+  }
+  const rms = Math.sqrt(sumSq / samples.length);
+  return rms > 0.008 && peak > 0.04 && voicedSamples > Math.round(sampleRate * 0.03);
+}
+
+export function estimateMeanPitchHz(
+  samples: Float32Array,
+  sampleRate = 16000
+): number | undefined {
+  const frameSize = 1024;
+  const hopSize = 512;
+  const minLag = Math.floor(sampleRate / 340); // ~340 Hz max
+  const maxLag = Math.floor(sampleRate / 65); // ~65 Hz min
+  const pitches: number[] = [];
+
+  for (let start = 0; start + frameSize <= samples.length; start += hopSize) {
+    let energy = 0;
+    for (let i = 0; i < frameSize; i++) {
+      const s = samples[start + i];
+      energy += s * s;
+    }
+    const rms = Math.sqrt(energy / frameSize);
+    if (rms < 0.015) continue;
+
+    let bestLag = -1;
+    let bestCorr = 0;
+    for (let lag = minLag; lag <= maxLag; lag++) {
+      let corr = 0;
+      let normA = 0;
+      let normB = 0;
+      for (let i = 0; i < frameSize - lag; i++) {
+        const a = samples[start + i];
+        const b = samples[start + i + lag];
+        corr += a * b;
+        normA += a * a;
+        normB += b * b;
+      }
+      const denom = Math.sqrt(normA * normB);
+      const normalized = denom > 0 ? corr / denom : 0;
+      if (normalized > bestCorr) {
+        bestCorr = normalized;
+        bestLag = lag;
+      }
+    }
+
+    if (bestLag > 0 && bestCorr > 0.55) {
+      pitches.push(sampleRate / bestLag);
+    }
+  }
+
+  if (pitches.length < 3) return undefined;
+  pitches.sort((a, b) => a - b);
+  const median = pitches[Math.floor(pitches.length / 2)];
+  return Math.round(median);
+}
+
+export async function captureWavVoiceSample(options?: {
+  durationMs?: number;
+  onLevel?: (rms: number) => void;
+  onProgress?: (elapsedMs: number) => void;
+  signal?: AbortSignal;
+}): Promise<{
+  audioBase64: string;
+  mimeType: string;
+  durationSec: number;
+  pitchHz?: number;
+}> {
+  const durationMs = options?.durationMs ?? 4500;
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+    },
+  });
+
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error('Microphone audio engine is not supported in this browser.');
+  }
+  let ctx: AudioContext;
+  try {
+    ctx = new AudioCtx({ sampleRate: 16000 });
+  } catch {
+    ctx = new AudioCtx();
+  }
+  await ctx.resume();
+  const actualSampleRate = ctx.sampleRate || 16000;
+
+  return new Promise((resolve, reject) => {
+    const chunks: Float32Array[] = [];
+    const source = ctx.createMediaStreamSource(stream);
+    const processor = ctx.createScriptProcessor(4096, 1, 1);
+    const startTime = Date.now();
+    let settled = false;
+
+    const cleanup = () => {
+      try {
+        processor.disconnect();
+        processor.onaudioprocess = null;
+        source.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      ctx.close().catch(() => {});
+    };
+
+    const finish = (cancelled = false) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+
+      if (cancelled) {
+        reject(new Error('Voice recording cancelled.'));
+        return;
+      }
+
+      const merged = mergeFloat32Chunks(chunks);
+      const normalized = resampleFloat32(merged, actualSampleRate, 16000);
+      if (!hasAudibleSpeech(normalized, 16000)) {
+        reject(
+          new Error(
+            'No clear voice detected. Please speak clearly near your microphone.'
+          )
+        );
+        return;
+      }
+
+      const audioBase64 = encodePcm16ToWavBase64([normalized], 16000);
+      const pitchHz = estimateMeanPitchHz(normalized, 16000);
+      const actualSec = Math.max(
+        1,
+        Math.round((normalized.length / 16000) * 10) / 10
+      );
+
+      resolve({
+        audioBase64,
+        mimeType: 'audio/wav',
+        durationSec: actualSec,
+        pitchHz,
+      });
+    };
+
+    const abortHandler = () => finish(true);
+    if (options?.signal) {
+      if (options.signal.aborted) {
+        finish(true);
+        return;
+      }
+      options.signal.addEventListener('abort', abortHandler, { once: true });
+    }
+
+    processor.onaudioprocess = (e) => {
+      if (settled) return;
+      const input = e.inputBuffer.getChannelData(0);
+      chunks.push(new Float32Array(input));
+
+      let sumSq = 0;
+      for (let i = 0; i < input.length; i++) {
+        sumSq += input[i] * input[i];
+      }
+      const rms = Math.sqrt(sumSq / input.length);
+      options?.onLevel?.(Math.min(1, rms * 6));
+
+      const elapsed = Date.now() - startTime;
+      options?.onProgress?.(Math.min(durationMs, elapsed));
+
+      if (elapsed >= durationMs) {
+        if (options?.signal) {
+          options.signal.removeEventListener('abort', abortHandler);
+        }
+        finish(false);
+      }
+    };
+
+    source.connect(processor);
+    processor.connect(ctx.destination);
+  });
+}

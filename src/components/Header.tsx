@@ -1,0 +1,192 @@
+import React from 'react';
+import { Menu, Plus } from 'lucide-react';
+import type { ViewMode } from '../types/assistant';
+
+interface HeaderProps {
+  activeView: ViewMode;
+  onChangeView: (view: ViewMode) => void;
+  contextTitle: string;
+  openTasksCount: number;
+  memoryCount: number;
+  onNewChat: () => void;
+  onOpenMobileSidebar: () => void;
+}
+
+const JARVIS_LOGO_SRC =
+  '/assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png';
+
+export function Header({
+  activeView,
+  onChangeView,
+  contextTitle,
+  openTasksCount,
+  memoryCount,
+  onNewChat,
+  onOpenMobileSidebar,
+}: HeaderProps) {
+  return (
+    <header className="h-14 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-4 sm:gap-8 shrink-0">
+      {/* Zone 1: Context title / Mobile menu */}
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={onOpenMobileSidebar}
+          aria-label="Open navigation menu"
+          className="lg:hidden p-2 -ml-2 rounded-lg text-zinc-600 dark:text-sky-300 hover:bg-zinc-100 dark:hover:bg-sky-500/10 transition-colors shrink-0"
+        >
+          <Menu className="w-4 h-4" />
+        </button>
+        <div className="w-7 h-7 rounded-lg overflow-hidden border border-sky-400/35 bg-[#020A14] shadow-[0_0_10px_rgba(34,211,238,0.18)] shrink-0">
+          <img
+            src={JARVIS_LOGO_SRC}
+            alt="Jarvis logo"
+            className="w-full h-full object-cover object-center"
+          />
+        </div>
+        <h1 className="hidden sm:block font-display font-semibold tracking-wide text-[15px] text-zinc-900 dark:text-sky-100 truncate max-w-[210px]">
+          {contextTitle}
+        </h1>
+      </div>
+
+      {/* Zone 2: Workspace View Navigation Tabs */}
+      <nav
+        aria-label="Workspace views"
+        className="flex items-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#09101B] border border-zinc-200/70 dark:border-sky-500/20 min-w-0 flex-1 sm:flex-initial overflow-x-auto max-w-full"
+      >
+        <button
+          type="button"
+          onClick={() => onChangeView('chat')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'chat'
+              ? 'bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Chat
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('voice')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'voice'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Voice
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('vision')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'vision'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Vision
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('location')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'location'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Location
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('home')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'home'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Home
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('apps')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'apps'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Apps
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('calls')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'calls'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Calls
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('google')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'google'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Google
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('workspace')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+            activeView === 'workspace'
+              ? 'bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Tasks{openTasksCount > 0 ? ` · ${openTasksCount}` : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('memory')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+            activeView === 'memory'
+              ? 'bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Memory{memoryCount > 0 ? ` · ${memoryCount}` : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('permissions')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'permissions'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Security
+        </button>
+      </nav>
+
+      {/* Zone 3: Primary Action */}
+      <div className="hidden sm:flex items-center shrink-0">
+        <button
+          type="button"
+          onClick={onNewChat}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-sky-500/30 bg-white dark:bg-sky-500/10 hover:bg-zinc-50 dark:hover:bg-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 transition-colors whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>New Thread</span>
+        </button>
+      </div>
+    </header>
+  );
+}

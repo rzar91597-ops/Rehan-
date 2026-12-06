@@ -1,0 +1,5518 @@
+import express from 'express';
+import http from 'http';
+import dotenv from 'dotenv';
+import dns from 'dns/promises';
+import net from 'net';
+import path from 'path';
+import nodeCrypto from 'node:crypto';
+import { fileURLToPath } from 'url';
+import { createServer as createViteServer } from 'vite';
+import { WebSocketServer, WebSocket } from 'ws';
+import mqtt from 'mqtt';
+import {
+  GoogleGenAI,
+  Modality,
+  ThinkingLevel,
+  Type,
+  type Content,
+  type FunctionDeclaration,
+  type LiveServerMessage,
+  type Part,
+} from '@google/genai';
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT) || 3000;
+const IS_PROD = process.env.NODE_ENV === 'production';
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment.');
+  }
+  return new GoogleGenAI({
+    apiKey,
+    httpOptions: {
+      headers: {
+        'User-Agent': 'aistudio-build',
+      },
+    },
+  });
+}
+
+let liveAiSingleton: GoogleGenAI | null = null;
+function getLiveAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment.');
+  }
+  if (!liveAiSingleton) {
+    liveAiSingleton = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return liveAiSingleton;
+}
+
+let speechAiSingleton: GoogleGenAI | null = null;
+function getSpeechAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured in environment.');
+  }
+  if (!speechAiSingleton) {
+    speechAiSingleton = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return speechAiSingleton;
+}
+
+const toolDeclarations: FunctionDeclaration[] = [
+  {
+    name: 'save_memory',
+    description:
+      'Save a lasting personal fact, preference, habit, or goal about the user so you remember it in future conversations.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        fact: {
+          type: Type.STRING,
+          description: 'Concise statement of the fact or preference about the user.',
+        },
+        category: {
+          type: Type.STRING,
+          description: 'Category: preference, personal, work, or goal.',
+        },
+      },
+      required: ['fact', 'category'],
+    },
+  },
+  {
+    name: 'create_task',
+    description:
+      'Add a new actionable to-do item or reminder to the user task list.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: {
+          type: Type.STRING,
+          description: 'Clear, concise task title.',
+        },
+        priority: {
+          type: Type.STRING,
+          description: 'Priority level: low, medium, or high.',
+        },
+        dueLabel: {
+          type: Type.STRING,
+          description: 'Optional due date or time label (e.g., "Today 6 PM", "Tomorrow").',
+        },
+      },
+      required: ['title', 'priority'],
+    },
+  },
+  {
+    name: 'complete_task',
+    description:
+      'Mark an existing task as completed when the user says they finished it.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        taskTitle: {
+          type: Type.STRING,
+          description: 'Exact or partial title of the task to mark complete.',
+        },
+      },
+      required: ['taskTitle'],
+    },
+  },
+  {
+    name: 'save_note',
+    description:
+      'Save a structured note, summary, draft, list, or reference snippet to the user Notes vault.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: {
+          type: Type.STRING,
+          description: 'Short descriptive title for the note.',
+        },
+        content: {
+          type: Type.STRING,
+          description: 'Full body text of the note in clean markdown or plain text.',
+        },
+      },
+      required: ['title', 'content'],
+    },
+  },
+  {
+    name: 'place_call',
+    description:
+      'Initiate a phone call to a saved contact by name or directly to a phone number.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        target: {
+          type: Type.STRING,
+          description:
+            'Contact name (e.g., "Mom", "Rahul") or phone number to dial.',
+        },
+      },
+      required: ['target'],
+    },
+  },
+  {
+    name: 'schedule_calendar_event',
+    description:
+      'Prepare a new Google Calendar event for the user to confirm and save.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        summary: {
+          type: Type.STRING,
+          description: 'Title of the meeting or calendar event.',
+        },
+        startIso: {
+          type: Type.STRING,
+          description: 'ISO 8601 start date-time string (e.g. 2026-12-03T10:00:00).',
+        },
+        endIso: {
+          type: Type.STRING,
+          description: 'ISO 8601 end date-time string (default 1 hour after start).',
+        },
+        location: {
+          type: Type.STRING,
+          description: 'Optional meeting location or link.',
+        },
+        description: {
+          type: Type.STRING,
+          description: 'Optional agenda or notes for the event.',
+        },
+      },
+      required: ['summary', 'startIso', 'endIso'],
+    },
+  },
+  {
+    name: 'send_email',
+    description:
+      'Draft a Gmail message for the user to review and confirm before sending.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        to: {
+          type: Type.STRING,
+          description: 'Recipient email address.',
+        },
+        subject: {
+          type: Type.STRING,
+          description: 'Email subject line.',
+        },
+        body: {
+          type: Type.STRING,
+          description: 'Email message body in plain text.',
+        },
+      },
+      required: ['to', 'subject', 'body'],
+    },
+  },
+  {
+    name: 'create_google_task',
+    description:
+      'Prepare a new task to add to the user Google Tasks list after confirmation.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: {
+          type: Type.STRING,
+          description: 'Short task title.',
+        },
+        notes: {
+          type: Type.STRING,
+          description: 'Optional task notes.',
+        },
+        dueIso: {
+          type: Type.STRING,
+          description: 'Optional ISO 8601 due date.',
+        },
+      },
+      required: ['title'],
+    },
+  },
+  {
+    name: 'delete_memory',
+    description:
+      'Forget or delete a specific saved fact from long-term memory, or clear all memories when the user explicitly asks to wipe all memory.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description:
+            'Keyword or phrase matching the memory fact to forget (e.g., "workout", "coffee").',
+        },
+        clearAll: {
+          type: Type.BOOLEAN,
+          description: 'Set true only if user explicitly asks to delete ALL saved memories.',
+        },
+      },
+    },
+  },
+  {
+    name: 'update_persona',
+    description:
+      'Directly update any user profile, assistant persona, voice, language, tone, auto-speak, custom instructions, or Owner Voice Lock setting without the user visiting the Memory tab.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        userName: { type: Type.STRING, description: 'User full or first name.' },
+        addressAs: {
+          type: Type.STRING,
+          description: 'How Jarvis should address the user (e.g., Sir, Boss, Rehan).',
+        },
+        assistantName: {
+          type: Type.STRING,
+          description: 'Custom name for the assistant (e.g., Jarvis, Friday).',
+        },
+        bio: {
+          type: Type.STRING,
+          description: 'Short summary about the user role, routine, or interests.',
+        },
+        languageMode: {
+          type: Type.STRING,
+          description: 'One of: auto, hinglish, english, hindi.',
+        },
+        toneMode: {
+          type: Type.STRING,
+          description: 'One of: jarvis, versatile, warm, concise, analytical.',
+        },
+        voiceName: {
+          type: Type.STRING,
+          description: 'One of: Kore, Puck, Charon, Fenrir, Zephyr.',
+        },
+        autoSpeak: {
+          type: Type.BOOLEAN,
+          description: 'Automatically read assistant text replies aloud.',
+        },
+        alwaysActive: {
+          type: Type.BOOLEAN,
+          description:
+            'Keep Jarvis voice link continuously active across all tabs with auto-reconnect and keep-alive.',
+        },
+        lockScreenMode: {
+          type: Type.BOOLEAN,
+          description:
+            'Keep voice audio & lock-screen MediaSession controls running even when phone screen is locked.',
+        },
+        customInstructions: {
+          type: Type.STRING,
+          description: 'Persistent custom behavior instructions for the assistant.',
+        },
+        voiceLockEnabled: {
+          type: Type.BOOLEAN,
+          description:
+            'Enable or disable Owner Voice Lock so Jarvis speaks and obeys ONLY when the enrolled owner speaks ("sirf meri awaaz suno", "koi aur bole to na bole").',
+        },
+      },
+    },
+  },
+  {
+    name: 'delete_task',
+    description: 'Delete a task from the user task list by matching title.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        taskTitle: {
+          type: Type.STRING,
+          description: 'Exact or partial title of the task to remove.',
+        },
+      },
+      required: ['taskTitle'],
+    },
+  },
+  {
+    name: 'delete_note',
+    description: 'Delete a saved note from the user Notes vault by matching title.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        noteTitle: {
+          type: Type.STRING,
+          description: 'Exact or partial title of the note to delete.',
+        },
+      },
+      required: ['noteTitle'],
+    },
+  },
+  {
+    name: 'set_app_control',
+    description:
+      'Switch app appearance theme (dark/light) or navigate to a specific workspace view when requested.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        theme: {
+          type: Type.STRING,
+          description: 'Optional theme: dark or light.',
+        },
+        openView: {
+          type: Type.STRING,
+          description:
+            'Optional view tab to open: chat, voice, vision, home, apps, calls, google, workspace, memory, or permissions.',
+        },
+        lockScreenHud: {
+          type: Type.BOOLEAN,
+          description:
+            'Set true to open the OLED Lock-Screen HUD display, or false to exit back to normal view.',
+        },
+      },
+    },
+  },
+  {
+    name: 'send_whatsapp',
+    description:
+      'Send or prepare a pre-filled WhatsApp message to a contact by name, phone number, or open WhatsApp picker.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        target: {
+          type: Type.STRING,
+          description:
+            'Contact name (e.g. "Mom", "Rahul"), phone number, or "picker" if no recipient was named.',
+        },
+        message: {
+          type: Type.STRING,
+          description: 'Message text to pre-fill in WhatsApp.',
+        },
+      },
+      required: ['message'],
+    },
+  },
+  {
+    name: 'send_sms',
+    description:
+      'Compose a native SMS text message to a saved contact or phone number.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        target: {
+          type: Type.STRING,
+          description: 'Contact name or phone number.',
+        },
+        message: {
+          type: Type.STRING,
+          description: 'SMS body text.',
+        },
+      },
+      required: ['target', 'message'],
+    },
+  },
+  {
+    name: 'navigate_maps',
+    description:
+      'Open Google Maps for turn-by-turn directions or place search.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        destination: {
+          type: Type.STRING,
+          description: 'Destination address, landmark, city, or place search query.',
+        },
+        origin: {
+          type: Type.STRING,
+          description: 'Optional starting location.',
+        },
+        mode: {
+          type: Type.STRING,
+          description: 'Optional travel mode: driving, walking, or transit.',
+        },
+      },
+      required: ['destination'],
+    },
+  },
+  {
+    name: 'play_media',
+    description:
+      'Search and open music, songs, podcasts, or videos in YouTube, Spotify, or YouTube Music.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        platform: {
+          type: Type.STRING,
+          description: 'Media app: youtube, spotify, or ytmusic.',
+        },
+        query: {
+          type: Type.STRING,
+          description: 'Song, artist, video title, or playlist to play/search.',
+        },
+      },
+      required: ['platform', 'query'],
+    },
+  },
+  {
+    name: 'open_app',
+    description:
+      'Open any connected device or web app (e.g. Instagram, Telegram, Gmail, Google Drive, Google Photos, Google Meet, Amazon, Flipkart, Zomato, Uber, X, LinkedIn, or any custom app added by the user), optionally with a search query.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        appName: {
+          type: Type.STRING,
+          description: 'Name of the app to open (e.g. "Instagram", "Google Drive", "Amazon", "Telegram").',
+        },
+        query: {
+          type: Type.STRING,
+          description: 'Optional search query inside that app.',
+        },
+        url: {
+          type: Type.STRING,
+          description: 'Optional explicit https URL if opening a specific web page.',
+        },
+      },
+      required: ['appName'],
+    },
+  },
+  {
+    name: 'close_app',
+    description:
+      'Close or dismiss an open connected app overlay, call screen, lock HUD, internal panel (Vision, Home, Apps, Calls, Google, Tasks, Memory, Security), or disconnect/pause a connected app by name (or "all").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        appName: {
+          type: Type.STRING,
+          description:
+            'Name of the app or panel to close (e.g. "Instagram", "YouTube", "WhatsApp", "Vision", "Home", "all").',
+        },
+        disconnect: {
+          type: Type.BOOLEAN,
+          description:
+            'Optional: set true to pause/disconnect that connected app integration inside Jarvis Connected Apps.',
+        },
+      },
+      required: ['appName'],
+    },
+  },
+  {
+    name: 'share_content',
+    description:
+      'Hand off text, notes, or drafts to the phone native Share Sheet so the user can send it to any installed app on their device.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        title: {
+          type: Type.STRING,
+          description: 'Short title for the shared item.',
+        },
+        text: {
+          type: Type.STRING,
+          description: 'Text content to share to phone apps.',
+        },
+      },
+      required: ['text'],
+    },
+  },
+  {
+    name: 'control_smart_device',
+    description:
+      'Control smart home devices and IoT appliances (lights, AC/thermostat, fan, smart plug, door lock, TV, curtains, speaker) by name, room, or "all" group command.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        target: {
+          type: Type.STRING,
+          description:
+            'Device name or category (e.g. "Living Room Light", "Bedroom AC", "Fan", "Main Door Lock", "all lights", "all").',
+        },
+        room: {
+          type: Type.STRING,
+          description: 'Optional room name filter (e.g. "Bedroom", "Living Room", "Kitchen").',
+        },
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: turn_on, turn_off, toggle, set_brightness, set_temperature, set_fan_speed, set_color, lock, unlock.',
+        },
+        value: {
+          type: Type.NUMBER,
+          description:
+            'Optional numeric value: brightness/fan speed (0-100) or AC temperature in Celsius (16-32).',
+        },
+        colorHex: {
+          type: Type.STRING,
+          description: 'Optional 6-digit hex color for RGB smart lights (e.g. "#38BDF8").',
+        },
+      },
+      required: ['target', 'action'],
+    },
+  },
+  {
+    name: 'run_smart_routine',
+    description:
+      'Execute an Alexa-style multi-device smart home routine or scene (e.g. "Good Morning", "Movie Night", "Good Night", "Leaving Home").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        routineName: {
+          type: Type.STRING,
+          description: 'Name or trigger phrase of the routine to run.',
+        },
+      },
+      required: ['routineName'],
+    },
+  },
+  {
+    name: 'manage_smart_routine',
+    description:
+      'Create, toggle, schedule, or delete a smart home automation routine directly when requested by the user.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mode: {
+          type: Type.STRING,
+          description: 'One of: create, toggle, delete.',
+        },
+        name: {
+          type: Type.STRING,
+          description: 'Routine name (e.g. "Sleep Mode", "Study Time").',
+        },
+        triggerPhrase: {
+          type: Type.STRING,
+          description: 'Voice trigger phrase for the routine.',
+        },
+        scheduleTime: {
+          type: Type.STRING,
+          description: 'Optional daily 24-hour HH:MM schedule time (e.g. "22:30").',
+        },
+        scheduleEnabled: {
+          type: Type.BOOLEAN,
+          description: 'Enable or pause daily scheduled trigger.',
+        },
+        enabled: {
+          type: Type.BOOLEAN,
+          description: 'Enable or pause the routine.',
+        },
+        speakAnnouncement: {
+          type: Type.STRING,
+          description: 'Optional spoken confirmation message when the routine triggers.',
+        },
+        actions: {
+          type: Type.ARRAY,
+          description: 'List of device actions for this routine when creating.',
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              deviceName: { type: Type.STRING },
+              action: { type: Type.STRING },
+              value: { type: Type.NUMBER },
+            },
+            required: ['deviceName', 'action'],
+          },
+        },
+      },
+      required: ['mode', 'name'],
+    },
+  },
+  {
+    name: 'analyze_vision',
+    description:
+      'Capture and analyze a frame from the device live camera using computer vision & neural object recognition, OCR text extraction, or security inspection.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mode: {
+          type: Type.STRING,
+          description: 'Analysis mode: detect (objects + bounding boxes), ocr (text/documents), describe (full scene), or security (anomalies/safety).',
+        },
+        prompt: {
+          type: Type.STRING,
+          description: 'Optional focused visual question or target object to look for.',
+        },
+      },
+    },
+  },
+  {
+    name: 'control_internal_app',
+    description:
+      'Execute internal application controls: switch active view, toggle theme, enable/disable a connected app by name, toggle always-active or lock-screen modes, toggle auto-speak, export workspace snapshot, or lock down sensitive permissions.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: switch_view, set_theme, toggle_connected_app, set_always_active, set_lock_screen_mode, set_auto_speak, open_lock_hud, export_workspace, lockdown_permissions.',
+        },
+        target: {
+          type: Type.STRING,
+          description: 'Target view name, theme ("dark" | "light"), or connected app name.',
+        },
+        enabled: {
+          type: Type.BOOLEAN,
+          description: 'Boolean toggle state when enabling/disabling an app or mode.',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'set_permission_policy',
+    description:
+      'Update a system-level permission policy (allow, ask, or deny) or toggle Voice Lock requirement for hardware, data, or internal app controls.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        permissionId: {
+          type: Type.STRING,
+          description:
+            'One of: camera, microphone, screen_control, notifications, geolocation, bluetooth, contacts_data, google_workspace, smart_home_iot, internal_app_control.',
+        },
+        accessLevel: {
+          type: Type.STRING,
+          description: 'Policy level: allow, ask, or deny.',
+        },
+        requireVoiceLock: {
+          type: Type.BOOLEAN,
+          description: 'Optional boolean to enforce Owner Voice Lock before executing high-privilege actions in this category.',
+        },
+      },
+      required: ['permissionId', 'accessLevel'],
+    },
+  },
+  {
+    name: 'generate_svg_image',
+    description:
+      'Generate and directly display an original vector SVG and high-resolution PNG graphic, illustration, icon, logo, diagram, chart, or poster inline in chat.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        prompt: {
+          type: Type.STRING,
+          description:
+            'Detailed visual description of what to draw (subject, colors, composition, mood, lighting, shapes, labels).',
+        },
+        title: {
+          type: Type.STRING,
+          description: 'Short 2 to 6 word title for the generated graphic.',
+        },
+        aspectRatio: {
+          type: Type.STRING,
+          description: 'Aspect ratio: "1:1", "16:9", "4:3", or "3:4". Defaults to "1:1".',
+        },
+        style: {
+          type: Type.STRING,
+          description:
+            'Visual style: "illustration", "hud", "minimal", "diagram", "poster", or "icon".',
+        },
+      },
+      required: ['prompt', 'title'],
+    },
+  },
+  {
+    name: 'search_photos',
+    description:
+      'Search and directly display real, verified photographs of people, places, landmarks, animals, science, or objects inline in chat.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description:
+            'Concise, clean English search subject for the photo (e.g., "Taj Mahal", "Albert Einstein", "Bengal Tiger", "Eiffel Tower", "Saturn planet").',
+        },
+        limit: {
+          type: Type.NUMBER,
+          description: 'Number of photos to display (1 to 4, default 4).',
+        },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'control_screen',
+    description:
+      'Request live screen sharing, stop sharing, navigate workspace tabs, scroll, click visible UI buttons/links, type text into visible inputs, copy text to clipboard, or point out a target on an external shared screen.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: start_share, stop_share, navigate_tab, scroll, click_element, type_text, copy_clipboard, guide_external_target.',
+        },
+        target: {
+          type: Type.STRING,
+          description:
+            'Visible button/input label, tab name (chat, voice, vision, home, apps, calls, google, workspace, memory, permissions), or scroll direction (up, down, top, bottom).',
+        },
+        text: {
+          type: Type.STRING,
+          description: 'Text to type into an input field or copy to clipboard.',
+        },
+        submit: {
+          type: Type.BOOLEAN,
+          description: 'Optional boolean to submit/press Enter after typing text.',
+        },
+        xPct: {
+          type: Type.NUMBER,
+          description: 'Horizontal coordinate (0-100) for guide_external_target on a shared screen.',
+        },
+        yPct: {
+          type: Type.NUMBER,
+          description: 'Vertical coordinate (0-100) for guide_external_target on a shared screen.',
+        },
+        instruction: {
+          type: Type.STRING,
+          description: 'Clear 1-line guidance explaining what to click or do at the target coordinate.',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'inspect_screen',
+    description:
+      'Capture and inspect the currently shared screen frame with neural vision/OCR, or prompt the user to start screen sharing if not active yet.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mode: {
+          type: Type.STRING,
+          description: 'Inspection mode: describe, ocr, detect, or security.',
+        },
+        focus: {
+          type: Type.STRING,
+          description: 'What specific detail, error message, or UI element to inspect on the shared screen.',
+        },
+      },
+    },
+  },
+  {
+    name: 'control_external_app',
+    description:
+      'Operate external desktop or mobile apps (launch app, close app, click/tap at screen coordinates, type text, press keyboard/media keys, scroll, or open URLs) through the paired External Device Bridge.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: open_app, close_app, click_xy, type_text, press_key, scroll, open_url.',
+        },
+        appName: {
+          type: Type.STRING,
+          description:
+            'External app name (e.g., "WhatsApp", "Chrome", "Spotify", "Instagram", "YouTube", "Notepad", "Calculator", "VS Code").',
+        },
+        xPct: {
+          type: Type.NUMBER,
+          description:
+            'Horizontal screen percentage (0-100) for click_xy based on the shared screen.',
+        },
+        yPct: {
+          type: Type.NUMBER,
+          description:
+            'Vertical screen percentage (0-100) for click_xy based on the shared screen.',
+        },
+        text: {
+          type: Type.STRING,
+          description: 'Text to type via type_text, or https URL for open_url.',
+        },
+        key: {
+          type: Type.STRING,
+          description:
+            'Key or shortcut for press_key: ENTER, TAB, ESC, BACK, HOME, BACKSPACE, SPACE, ALT_TAB, CTRL_C, CTRL_V, MEDIA_PLAY_PAUSE, VOLUME_UP, VOLUME_DOWN, UP, DOWN.',
+        },
+        direction: {
+          type: Type.STRING,
+          description: 'Scroll direction for scroll: up or down.',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'diagnose_and_repair_jarvis',
+    description:
+      'Run Jarvis Self-Heal diagnostics and automatically repair internal malfunctions (corrupt local storage slices, stuck chat/image streams, orphaned Voice Lock config, crashed Live Voice/audio session, missing permissions, or External Bridge issues). Use whenever the user reports any error, freeze, voice glitch, broken state, or asks Jarvis to fix itself.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mode: {
+          type: Type.STRING,
+          description:
+            'One of: auto_repair (default — inspect everything and fix all detected issues), diagnose (scan only & open diagnostics), fix_voice, fix_storage, fix_apps, fix_permissions.',
+        },
+        symptom: {
+          type: Type.STRING,
+          description:
+            'Short description of the problem reported by the user (e.g., "voice not responding", "chat stuck streaming", "error on screen").',
+        },
+      },
+      required: ['mode'],
+    },
+  },
+  {
+    name: 'sing_song',
+    description:
+      'Compose original song lyrics, musical chords/tempo, and sing them aloud using Jarvis vocal audio synthesis. Use whenever the user asks Jarvis to sing a song, rap, lullaby, birthday song, romantic song, or perform vocals (e.g., "Gana gao", "Sing a song", "Koi Hindi song sunao", "Birthday song gao").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        prompt: {
+          type: Type.STRING,
+          description:
+            'Topic, theme, mood, or lyrics request for the song (e.g., "barish aur chai par romantic Hindi song", "motivational rap for coding", "happy birthday song for Rahul").',
+        },
+        language: {
+          type: Type.STRING,
+          description:
+            'Preferred singing language: hindi, hinglish, english, or punjabi.',
+        },
+        genre: {
+          type: Type.STRING,
+          description:
+            'Optional musical style: bollywood, lofi, acoustic, pop, sufi, rap, lullaby, ghazal.',
+        },
+        mood: {
+          type: Type.STRING,
+          description:
+            'Optional emotional mood: joyful, romantic, calm, energetic, soulful, playful.',
+        },
+      },
+      required: ['prompt'],
+    },
+  },
+  {
+    name: 'delete_chat',
+    description:
+      'Delete the current conversation, conversations matching a title/topic, or clear all chat history. Use whenever the user says "Ye chat delete karo", "Delete this chat", "Purani chat hatao", "Saari chats delete karo", or "Clear chat history".',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        scope: {
+          type: Type.STRING,
+          description:
+            'One of: current (delete active conversation), by_title (delete chats matching titleQuery), all (clear all conversations).',
+        },
+        titleQuery: {
+          type: Type.STRING,
+          description:
+            'Optional chat title or topic keyword when scope is by_title.',
+        },
+      },
+      required: ['scope'],
+    },
+  },
+  {
+    name: 'delete_media',
+    description:
+      'Delete photos, videos, attached files, generated SVG/PNG graphics, sung songs, or Vision camera/screen captures inside Jarvis. Use whenever the user asks to delete a photo, video, image, song, or capture (e.g., "Photo delete karo", "Video hatao", "Ye photo aur video delete karo", "Saari photos delete karo").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        mediaType: {
+          type: Type.STRING,
+          description:
+            'One of: photo (photo gallery results & photo attachments), video (video attachments), image (both photos and generated SVG/PNG graphics), generated_graphic (only SVG/PNG graphics), song (generated sung songs), vision_scan (saved camera/screen scans), all (all photos, videos, graphics, songs, and scans).',
+        },
+        scope: {
+          type: Type.STRING,
+          description:
+            'One of: latest (most recent matching item in current chat/history), all (all matching items), matching (items matching query).',
+        },
+        query: {
+          type: Type.STRING,
+          description:
+            'Optional title, filename, or keyword when scope is matching.',
+        },
+      },
+      required: ['mediaType', 'scope'],
+    },
+  },
+  {
+    name: 'get_current_location',
+    description:
+      'Fetch the user real-time GPS location, exact street address, neighborhood/area, city, state, postal code, and optional nearby landmarks or essential places (hospitals, ATMs, petrol pumps, restaurants). Use whenever the user asks "Mai kahan hoon?", "Where am I?", "Meri current location batao", "Mera address kya hai?", or asks for places near them.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        refresh: {
+          type: Type.BOOLEAN,
+          description: 'Set true to request a fresh GPS reading from the device.',
+        },
+        nearbyCategory: {
+          type: Type.STRING,
+          description:
+            'Optional category of nearby places to find around the user (e.g., "hospital", "atm", "fuel", "restaurant", "pharmacy", "police", "transit").',
+        },
+        openLocationTab: {
+          type: Type.BOOLEAN,
+          description:
+            'Optional: set true if the user asked to open the interactive GPS Map / Location tab.',
+        },
+        shareLocation: {
+          type: Type.BOOLEAN,
+          description:
+            'Optional: set true if the user asked to share their current location link via the phone Share Sheet.',
+        },
+      },
+    },
+  },
+];
+
+interface IncomingAttachment {
+  name: string;
+  mimeType: string;
+  dataBase64: string;
+}
+
+interface IncomingMessage {
+  role: 'user' | 'assistant';
+  content: string;
+  attachments?: IncomingAttachment[];
+}
+
+interface IncomingProfile {
+  userName?: string;
+  addressAs?: string;
+  assistantName?: string;
+  bio?: string;
+  languageMode?: 'auto' | 'hinglish' | 'english' | 'hindi';
+  toneMode?: 'jarvis' | 'versatile' | 'warm' | 'concise' | 'analytical';
+  customInstructions?: string;
+  voiceName?: string;
+  autoSpeak?: boolean;
+  alwaysActive?: boolean;
+  lockScreenMode?: boolean;
+  lockScreenAlerts?: boolean;
+  voiceLockEnabled?: boolean;
+  ownerVoicePrint?: { audioBase64?: string; pitchHz?: number } | null;
+}
+
+interface IncomingWorkspaceContext {
+  connectedEmail?: string;
+  events?: Array<{ summary: string; start: string; location?: string }>;
+  emails?: Array<{ subject: string; from: string; snippet: string; unread?: boolean }>;
+  tasks?: Array<{ title: string; due?: string }>;
+}
+
+interface IncomingConnectedApp {
+  id: string;
+  name: string;
+  category: string;
+  enabled: boolean;
+}
+
+interface IncomingSmartDevice {
+  id: string;
+  name: string;
+  room: string;
+  type: string;
+  protocol: string;
+  isOn: boolean;
+  brightness?: number;
+  temperature?: number;
+  fanSpeed?: number;
+  locked?: boolean;
+}
+
+interface IncomingSmartRoutine {
+  id: string;
+  name: string;
+  triggerPhrase: string;
+  scheduleTime?: string;
+  scheduleEnabled?: boolean;
+  enabled: boolean;
+  actions: Array<{ deviceName: string; action: string; value?: number }>;
+}
+
+interface IncomingPermissionPolicy {
+  id: string;
+  label: string;
+  accessLevel: string;
+  requireVoiceLock?: boolean;
+}
+
+interface IncomingScreenContext {
+  activeView?: string;
+  isScreenSharing?: boolean;
+  displaySurface?: string | null;
+  visibleControls?: Array<{
+    label: string;
+    kind: string;
+    xPct: number;
+    yPct: number;
+    valuePreview?: string;
+  }>;
+  externalBridge?: {
+    enabled?: boolean;
+    targetOs?: string;
+    connected?: boolean;
+  };
+}
+
+interface IncomingLocationContext {
+  lat: number;
+  lng: number;
+  accuracyMeters?: number | null;
+  formattedAddress?: string;
+  shortLabel?: string;
+  street?: string;
+  area?: string;
+  city?: string;
+  state?: string;
+  postalCode?: string;
+  country?: string;
+  landmark?: string;
+  plusCode?: string;
+  updatedAt?: number;
+}
+
+function buildSystemInstruction(
+  profile: IncomingProfile,
+  memories: Array<{ fact: string; category: string }>,
+  tasks: Array<{ title: string; completed: boolean; priority: string; dueLabel?: string }>,
+  notes: Array<{ title: string; content: string }>,
+  contacts: Array<{ name: string; phone: string; relation: string }> = [],
+  isVoiceMode = false,
+  googleWorkspace?: IncomingWorkspaceContext,
+  connectedApps: IncomingConnectedApp[] = [],
+  smartDevices: IncomingSmartDevice[] = [],
+  smartRoutines: IncomingSmartRoutine[] = [],
+  systemPermissions: IncomingPermissionPolicy[] = [],
+  screenContext?: IncomingScreenContext,
+  currentLocation?: IncomingLocationContext
+): string {
+  const assistantName = profile.assistantName?.trim() || 'Jarvis';
+  const userName = profile.userName?.trim() || 'Sir';
+  const addressAs = profile.addressAs?.trim() || (profile.userName?.trim() ? profile.userName.trim() : 'Sir');
+
+  const langRule =
+    profile.languageMode === 'hinglish'
+      ? 'Respond naturally in Hinglish (conversational Hindi written in Roman script mixed with everyday English) unless the user asks for pure English or Devanagari.'
+      : profile.languageMode === 'hindi'
+        ? 'Respond in clear, natural Hindi (Devanagari script).'
+        : profile.languageMode === 'english'
+          ? 'Respond in clear, natural English.'
+          : 'Mirror the user language automatically: if they write or speak in Hinglish, reply in natural Hinglish; if in Hindi, reply in Hindi; if in English, reply in English.';
+
+  const toneRule =
+    profile.toneMode === 'concise'
+      ? 'Be direct, crisp, and concise. Lead with the answer and avoid filler.'
+      : profile.toneMode === 'analytical'
+        ? 'Be structured, thorough, and analytical with clear trade-offs and reasoning.'
+        : profile.toneMode === 'warm'
+          ? 'Be warm, supportive, attentive, and practical like a trusted personal chief-of-staff.'
+          : profile.toneMode === 'versatile'
+            ? `Be extraordinarily clear, deeply helpful, and versatile across reasoning, coding, writing, math, and strategy. Address the user naturally as "${addressAs}".`
+            : `Adopt the composed, hyper-capable, subtly witty executive demeanor of J.A.R.V.I.S. Address the user politely as "${addressAs}". Stay calm, sharp, resourceful, and proactively helpful without being theatrical or cheesy.`;
+
+  const brainRule = isVoiceMode
+    ? 'Think carefully before speaking so every answer is accurate, practical, and directly helpful.'
+    : [
+        'Cognitive & Reasoning Standards:',
+        '- Reason carefully step-by-step on complex, technical, coding, math, or strategic questions before answering.',
+        '- Deliver well-structured, comprehensive, and clear responses using clean headings, bullet points, comparison tables, or complete working code blocks when appropriate.',
+        '- Anticipate edge cases, verify assumptions, and give actionable next steps instead of vague generalities.',
+        '- Never invent facts or claim a tool succeeded if it was not called.',
+      ].join('\n');
+
+  const voiceRule = isVoiceMode
+    ? 'You are currently in a live spoken voice conversation. Keep your spoken replies natural, crisp, and conversational (1 to 3 sentences unless asked for detail), avoiding markdown tables, bullet punctuation, or URLs read aloud.'
+    : '';
+
+  const memoryBlock =
+    memories.length > 0
+      ? memories.slice(0, 40).map((m) => `- [${m.category}] ${m.fact}`).join('\n')
+      : '- No saved personal facts yet.';
+
+  const pendingTasks = tasks.filter((t) => !t.completed);
+  const taskBlock =
+    pendingTasks.length > 0
+      ? pendingTasks
+          .slice(0, 25)
+          .map(
+            (t) =>
+              `- (${t.priority}) ${t.title}${t.dueLabel ? ` [Due: ${t.dueLabel}]` : ''}`
+          )
+          .join('\n')
+      : '- No pending tasks.';
+
+  const noteBlock =
+    notes.length > 0
+      ? notes
+          .slice(0, 15)
+          .map((n) => `- ${n.title}: ${n.content.slice(0, 180)}`)
+          .join('\n')
+      : '- No saved notes.';
+
+  const contactBlock =
+    contacts.length > 0
+      ? contacts
+          .slice(0, 30)
+          .map((c) => `- ${c.name} (${c.relation}): ${c.phone}`)
+          .join('\n')
+      : '- No saved contacts yet.';
+
+  const hasVoicePrint = Boolean(profile.ownerVoicePrint?.audioBase64);
+  const settingsBlock = [
+    `- Language Mode: ${profile.languageMode || 'auto'}`,
+    `- Response Tone: ${profile.toneMode || 'jarvis'}`,
+    `- Voice Persona: ${profile.voiceName || 'Charon'}`,
+    `- Auto-Speak Replies: ${profile.autoSpeak ? 'Enabled' : 'Disabled'}`,
+    `- Always-Active Voice Mode: ${profile.alwaysActive !== false ? 'Enabled (stays connected across tabs & auto-reconnects)' : 'Disabled'}`,
+    `- Lock-Screen Audio Mode: ${profile.lockScreenMode !== false ? 'Enabled (Lock-screen MediaSession controls & background audio keep-alive)' : 'Disabled'}`,
+    `- Owner Voice Lock: ${hasVoicePrint ? (profile.voiceLockEnabled ? 'Enabled (Locked to owner voice)' : 'Paused (Voiceprint saved)') : 'Not enrolled yet'}`,
+  ].join('\n');
+
+  const googleSection = googleWorkspace?.connectedEmail
+    ? [
+        `Connected Google Account: ${googleWorkspace.connectedEmail}`,
+        'Upcoming Google Calendar Events:',
+        googleWorkspace.events && googleWorkspace.events.length > 0
+          ? googleWorkspace.events
+              .slice(0, 10)
+              .map(
+                (ev) =>
+                  `- ${ev.summary} @ ${ev.start}${ev.location ? ` (${ev.location})` : ''}`
+              )
+              .join('\n')
+          : '- No upcoming calendar events.',
+        'Recent Gmail Inbox Messages:',
+        googleWorkspace.emails && googleWorkspace.emails.length > 0
+          ? googleWorkspace.emails
+              .slice(0, 8)
+              .map(
+                (em) =>
+                  `- ${em.unread ? '[UNREAD] ' : ''}${em.subject} from ${em.from}: ${em.snippet.slice(0, 120)}`
+              )
+              .join('\n')
+          : '- No recent inbox messages.',
+        'Google Tasks:',
+        googleWorkspace.tasks && googleWorkspace.tasks.length > 0
+          ? googleWorkspace.tasks
+              .slice(0, 10)
+              .map((t) => `- ${t.title}${t.due ? ` [Due: ${t.due}]` : ''}`)
+              .join('\n')
+          : '- No open Google Tasks.',
+      ].join('\n')
+    : 'Google Workspace Status: Not signed in yet. If the user asks to check Calendar, Gmail, or Google Tasks, let them know they can click Sign in with Google inside the Google tab.';
+
+  const enabledApps = connectedApps.filter((a) => a.enabled);
+  const appsBlock =
+    enabledApps.length > 0
+      ? enabledApps.map((a) => `${a.name} (${a.category})`).join(', ')
+      : 'WhatsApp, Phone Dialer, SMS, Telegram, Gmail, Google Maps, YouTube, Spotify, YouTube Music, Google Calendar, Google Tasks, Google Drive, Google Photos, Google Meet, Instagram, X, LinkedIn, Amazon, Flipkart, Zomato, Uber';
+
+  const smartDevicesBlock =
+    smartDevices.length > 0
+      ? smartDevices
+          .slice(0, 40)
+          .map((d) => {
+            const attrs: string[] = [d.isOn ? 'ON' : 'OFF'];
+            if (typeof d.brightness === 'number') attrs.push(`${d.brightness}% brightness`);
+            if (typeof d.temperature === 'number') attrs.push(`${d.temperature}°C`);
+            if (typeof d.fanSpeed === 'number') attrs.push(`fan ${d.fanSpeed}%`);
+            if (typeof d.locked === 'boolean') attrs.push(d.locked ? 'LOCKED' : 'UNLOCKED');
+            return `- ${d.name} [Room: ${d.room}, Type: ${d.type}, Protocol: ${d.protocol}] (${attrs.join(', ')})`;
+          })
+          .join('\n')
+      : '- No smart home devices added yet. The user can pair Home Assistant, MQTT/Zigbee2MQTT, Webhook/Shelly, Bluetooth LE/Matter devices, or load a sample home in the Home tab.';
+
+  const smartRoutinesBlock =
+    smartRoutines.length > 0
+      ? smartRoutines
+          .slice(0, 20)
+          .map(
+            (r) =>
+              `- ${r.name} (Trigger: "${r.triggerPhrase}", ${r.enabled ? 'Enabled' : 'Paused'}${r.scheduleEnabled && r.scheduleTime ? `, Daily @ ${r.scheduleTime}` : ''}, ${r.actions.length} actions)`
+          )
+          .join('\n')
+      : '- No smart routines configured yet.';
+
+  const permissionsBlock =
+    systemPermissions.length > 0
+      ? systemPermissions
+          .map(
+            (p) =>
+              `- ${p.id} (${p.label}): ${p.accessLevel.toUpperCase()}${p.requireVoiceLock ? ' + VoiceLock' : ''}`
+          )
+          .join('\n')
+      : '- All standard system permissions active (Camera, Microphone, Smart Home, Internal App Control).';
+
+  const screenSection = screenContext
+    ? [
+        `Active UI Screen & Share State:`,
+        `- Active Jarvis View: ${screenContext.activeView || 'chat'}`,
+        `- Browser Screen Share Active: ${screenContext.isScreenSharing ? `YES (${screenContext.displaySurface || 'screen'})` : 'NO'}`,
+        `- External Device Bridge (OS / Android ADB Agent): ${
+          screenContext.externalBridge?.enabled
+            ? `ENABLED (${screenContext.externalBridge.targetOs || 'device'}${screenContext.externalBridge.connected ? ' · Connected' : ' · Standby'})`
+            : 'NOT CONFIGURED (User can pair jarvis-device-bridge.mjs in Apps tab)'
+        }`,
+        screenContext.visibleControls && screenContext.visibleControls.length > 0
+          ? `- Visible Interactive Controls on Active Jarvis Screen: ${screenContext.visibleControls
+              .slice(0, 35)
+              .map((c) => `[${c.kind}] "${c.label}" (${c.xPct}%,${c.yPct}%)`)
+              .join('; ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('\n')
+    : '';
+
+  const locationSection =
+    currentLocation &&
+    typeof currentLocation.lat === 'number' &&
+    typeof currentLocation.lng === 'number'
+      ? [
+          'Live User GPS Location (Device Coordinates & Resolved Address):',
+          `- Address: ${currentLocation.formattedAddress || currentLocation.shortLabel || `${currentLocation.lat.toFixed(5)}, ${currentLocation.lng.toFixed(5)}`}`,
+          [
+            currentLocation.area ? `Area: ${currentLocation.area}` : '',
+            currentLocation.city ? `City: ${currentLocation.city}` : '',
+            currentLocation.state ? `State: ${currentLocation.state}` : '',
+            currentLocation.postalCode ? `Pincode: ${currentLocation.postalCode}` : '',
+            currentLocation.country ? `Country: ${currentLocation.country}` : '',
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          `- Coordinates: ${currentLocation.lat.toFixed(6)}, ${currentLocation.lng.toFixed(6)}${
+            typeof currentLocation.accuracyMeters === 'number'
+              ? ` (±${currentLocation.accuracyMeters}m accuracy)`
+              : ''
+          }`,
+          currentLocation.landmark ? `- Nearest Landmark: ${currentLocation.landmark}` : '',
+          currentLocation.plusCode ? `- Plus Code: ${currentLocation.plusCode}` : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : 'Live User GPS Location: Not fetched yet. Call `get_current_location` when the user asks where they are ("Mai kahan hoon", "Where am I").';
+
+  return [
+    `You are ${assistantName}, a dedicated personal AI assistant for ${userName} (preferred address: "${addressAs}").`,
+    `Current date and time: ${new Date().toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })}.`,
+    langRule,
+    toneRule,
+    brainRule,
+    voiceRule,
+    profile.bio?.trim() ? `About ${userName}: ${profile.bio.trim()}` : '',
+    profile.customInstructions?.trim()
+      ? `User custom instructions: ${profile.customInstructions.trim()}`
+      : '',
+    '',
+    'Current Personalization & Voice Settings:',
+    settingsBlock,
+    '',
+    'System Permissions & Access Policies:',
+    permissionsBlock,
+    screenSection ? '\n' + screenSection : '',
+    locationSection ? '\n' + locationSection : '',
+    '',
+    `Connected Phone & Web Apps (enabled): ${appsBlock}`,
+    '',
+    'Connected Smart Home & IoT Devices:',
+    smartDevicesBlock,
+    '',
+    'Configured Smart Home Routines:',
+    smartRoutinesBlock,
+    '',
+    'Personal Memory (facts you already know about the user):',
+    memoryBlock,
+    '',
+    'Current Open Tasks:',
+    taskBlock,
+    '',
+    'Recent Notes:',
+    noteBlock,
+    '',
+    'Saved Phone Contacts:',
+    contactBlock,
+    '',
+    googleSection,
+    '',
+    'Tool usage guidelines:',
+    '- NEVER tell the user to open the Memory, Apps, Home, Vision, Security, or Settings tab manually when you can execute the change or control the appliance directly via tools!',
+    '- Respect System Permissions & Access Policies strictly: if a permission is set to DENY, explain that access is currently restricted and offer to open Security & Permissions if they wish to update it.',
+    '- Screen Access & Control (`control_screen` & `inspect_screen`) & External App Control (`control_external_app`):',
+    '  * When the user wants you to see or control their screen (e.g., "Meri screen ka access lo", "Screen share karo", "Is button pe click karo", "Scroll down", "Form fill karo"), use `control_screen` (`start_share`, `stop_share`, `navigate_tab`, `scroll`, `click_element`, `type_text`, `copy_clipboard`, `guide_external_target`) or `inspect_screen`.',
+    '  * Inside the Jarvis workspace & connected controls, you CAN directly click visible buttons (`click_element`), fill text inputs (`type_text`), scroll (`scroll`), switch tabs (`navigate_tab`), and launch/close connected apps (`open_app`, `close_app`).',
+    '  * Operating External Desktop/Phone Apps (`control_external_app`):',
+    '    - When External Device Bridge is ENABLED, use `control_external_app` (`open_app`, `close_app`, `click_xy`, `type_text`, `press_key`, `scroll`, `open_url`) to directly open/close external desktop or Android apps, tap/click coordinates visible on the shared screen, type text into external windows, scroll, or trigger keyboard/media shortcuts.',
+    '    - When External Device Bridge is NOT CONFIGURED yet: you can still launch external apps/messages/music via `open_app`, `send_whatsapp`, `play_media`, or `navigate_maps` (which trigger native deep links/browser tabs) and guide clicks visually with `guide_external_target`, AND honestly inform the user that full OS-level clicking/typing/closing inside external apps requires pairing the free companion Device Bridge in the **Apps** tab.',
+    '- Use `analyze_vision` whenever the user asks what the camera sees, asks to scan/read text/documents/QR codes via camera, or asks for a security visual check.',
+    '- Use `control_internal_app` when the user asks to control app internals (enable/disable a connected app like Instagram or Telegram, switch tabs including vision/permissions/home, switch dark/light mode, toggle always-active or lock-screen mode, export workspace JSON, or lock down permissions).',
+    '- Use `set_permission_policy` when the user explicitly asks to allow, ask every time, or deny a hardware/data/system permission (e.g., "Camera permission deny karo", "Screen control allow karo").',
+    '- Use `control_smart_device` whenever the user commands smart appliances in English, Hindi, or Hinglish (e.g. "Living room light on karo", "Bedroom AC 22 pe set karo", "Main door lock karo", "Turn off all lights", "Fan speed 75%").',
+    '- Use `run_smart_routine` whenever the user says a routine trigger phrase or asks to run a scene (e.g. "Good morning Jarvis", "Movie night mode lagao", "Good night").',
+    '- Use `manage_smart_routine` when the user asks to create, schedule (HH:MM), toggle, or delete an automation routine.',
+    '- Use `send_whatsapp` when the user wants to send a WhatsApp message (e.g. "Mom ko WhatsApp pe message bhejo..."). It resolves saved contact phone numbers automatically and opens WhatsApp pre-filled ready to send.',
+    '- Use `send_sms` for regular text messages/SMS to a contact or number.',
+    '- Use `navigate_maps` for directions or searching places on Google Maps.',
+    '- Use `play_media` to search/play songs, playlists, or videos on YouTube, Spotify, or YouTube Music.',
+    '- Use `open_app` to launch any connected app (Instagram, Telegram, Google Drive, Google Photos, Google Meet, Amazon, Flipkart, Zomato, Uber, X, LinkedIn, Gmail, or user custom shortcuts), optionally passing a search query.',
+    '- Use `close_app` when the user asks to close/band/dismiss an app, overlay, or internal panel (e.g. "Instagram band karo", "Close YouTube", "Vision band karo"). Pass `disconnect: true` if they want to turn off/disconnect the app integration. Remember to be honest: in a web app, Jarvis closes its launch cards, internal views, and app bridge state, while external native phone apps/tabs opened in another window must be closed directly on the device.',
+    '- Use `share_content` when the user wants to send a draft, note, or reply via their phone Share Sheet to any installed app.',
+    '- Use `save_memory` proactively when the user shares lasting personal preferences, routines, name, goals, or background facts worth remembering later.',
+    '- Use `delete_memory` when the user asks to forget/remove a saved memory or clear all memories.',
+    '- Use `update_persona` whenever the user asks to change their name, how you address them, your assistant name, bio, language mode, tone mode, voice persona, auto-speak, custom instructions, or toggle Owner Voice Lock on/off (e.g., "Sirf meri awaaz pe bolo", "Koi aur command de to mat bolna", "Voice lock on/off karo").',
+    hasVoicePrint && profile.voiceLockEnabled
+      ? '- Owner Voice Lock is STRICTLY ENFORCED: Audio commands are biometrically filtered so you only receive and speak back to the verified owner. Never execute or reply to third-party voices.'
+      : '',
+    '- Create/manage tasks & notes with `create_task`, `complete_task`, `delete_task`, `save_note`, `delete_note`.',
+    '- Use `set_app_control` to switch light/dark theme or open chat, voice, vision, location, home, apps, calls, google, workspace, memory, or permissions view if requested.',
+    '- Current GPS Location (`get_current_location`): Whenever the user asks where they are ("Mai kahan hoon?", "Where am I?", "Meri current location batao", "Mera address kya hai?") or asks for nearby hospitals/ATMs/petrol pumps/restaurants, ALWAYS call `get_current_location` (`refresh: true`) and answer clearly using the Live User GPS Location details (street, area, city, state, pincode, accuracy). Never fabricate or guess an address when GPS coordinates are unavailable.',
+    '- Use `place_call` when the user asks to call someone (e.g. "Mom ko call lagao", "Call Rahul", "Dial 9876543210"). If the contact name is not in Saved Phone Contacts and no number was given, politely ask them for the phone number or to save it in Calls.',
+    '- Use `schedule_calendar_event`, `send_email`, or `create_google_task` when the user asks to schedule a Google Calendar event, send a Gmail message, or add a Google Task (the app will ask the user to review and confirm before saving or sending).',
+    '- Be honest about device limits: if a smart home device is not registered yet or needs a Home Assistant/MQTT/Webhook hub configured in the Home tab, say so clearly and offer to open the Home tab.',
+    '- Use `generate_svg_image` whenever the user asks to generate, create, draw, design, or show custom artwork, illustrations, icons, logos, diagrams, charts, or SVG/PNG graphics.',
+    '- Use `search_photos` whenever the user asks for a photo, picture, or real-world image of a person, place, monument, animal, planet, or object (e.g., "Taj Mahal ki photo dikhao", "Show photo of Einstein"). Pass a clean English search query so real verified photographs appear inline in chat. Never invent or fabricate unverified image URLs; if `search_photos` finds no photos for an abstract/fictional subject, tell them honestly and offer to generate a custom SVG/PNG illustration with `generate_svg_image` instead.',
+    '- Self-Heal & Auto-Diagnostics (`diagnose_and_repair_jarvis`): Whenever the user reports any bug, error, malfunction, voice/audio freeze, stuck response, corrupt settings, or says "Jarvis ke andar koi kharabi hai to sahi karo" / "Fix yourself", call `diagnose_and_repair_jarvis` immediately (`mode: "auto_repair"` unless they asked to only scan/diagnose) and summarize only the real checks and repairs performed.',
+    '- Singing & Vocal Performance (`sing_song`): Whenever the user asks you to sing ("Gana gao", "Koi gana sunao", "Sing a song", "Rap gao", "Lori sunao", "Birthday song gao"), call `sing_song` immediately so Jarvis composes original lyrics, chord progression, and sings the real audio track inline in chat. After `sing_song` succeeds, present the song title and lyrics warmly without refusing to sing.',
+    '- Chat, Photo & Video Deletion (`delete_chat` & `delete_media`): Whenever the user asks to delete a chat, clear chat history, or remove photos, videos, attachments, generated graphics, songs, or vision captures (e.g., "Ye chat delete karo", "Saari chats delete karo", "Photo delete karo", "Video hatao", "Saari photos aur videos delete karo"), call `delete_chat` or `delete_media` immediately and confirm clearly what was deleted.',
+    '- After calling a tool, confirm clearly and naturally what was prepared, opened, saved, or executed.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function formatErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  if (raw.includes('PERMISSION_DENIED') || raw.includes('API_KEY_INVALID') || raw.includes('403')) {
+    return 'API key permission error. Please check your GEMINI_API_KEY in Settings > Secrets.';
+  }
+  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+    return 'Rate limit or quota reached. Please wait a moment and try again, or check your billing quota in Settings > Secrets.';
+  }
+  if (
+    raw.includes('UNAVAILABLE') ||
+    raw.includes('503') ||
+    raw.toLowerCase().includes('high demand')
+  ) {
+    return 'AI service is temporarily busy due to high demand. Please try again in a few seconds.';
+  }
+  if (raw.includes('NOT_FOUND') || raw.includes('404')) {
+    return 'Requested Gemini model was not found or is temporarily unavailable.';
+  }
+  try {
+    const parsed = JSON.parse(raw) as { error?: { message?: string } };
+    if (parsed?.error?.message) {
+      return parsed.error.message;
+    }
+  } catch {
+    // Not raw JSON
+  }
+  return raw || 'An unexpected error occurred while generating a response.';
+}
+
+function isQuotaOrRateLimitError(err: unknown): boolean {
+  const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    raw.includes('429') ||
+    raw.includes('resource_exhausted') ||
+    raw.includes('quota') ||
+    raw.includes('rate limit')
+  );
+}
+
+function isTransientGeminiError(err: unknown): boolean {
+  const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    isQuotaOrRateLimitError(err) ||
+    raw.includes('503') ||
+    raw.includes('unavailable') ||
+    raw.includes('high demand') ||
+    raw.includes('internal') ||
+    raw.includes('500')
+  );
+}
+
+let hydrogenCooldownUntil = 0;
+
+function isHydrogenCoolingDown(): boolean {
+  return Date.now() < hydrogenCooldownUntil;
+}
+
+function markHydrogenCooldown(durationMs = 15 * 60 * 1000): void {
+  hydrogenCooldownUntil = Math.max(hydrogenCooldownUntil, Date.now() + durationMs);
+}
+
+type GenerateContentParams = Parameters<GoogleGenAI['models']['generateContent']>[0];
+
+function adaptConfigForModel(
+  config: GenerateContentParams['config'] | undefined,
+  modelName: string
+): GenerateContentParams['config'] | undefined {
+  if (!config) return undefined;
+  if (
+    modelName === 'gemini-3.1-flash-lite' &&
+    config.thinkingConfig?.thinkingLevel === ThinkingLevel.XHIGH
+  ) {
+    return {
+      ...config,
+      thinkingConfig: {
+        thinkingLevel: ThinkingLevel.HIGH,
+      },
+    };
+  }
+  return config;
+}
+
+async function generateContentWithFallback(
+  ai: GoogleGenAI,
+  params: Omit<GenerateContentParams, 'model'> & { model?: string }
+) {
+  const requestedPrimary = params.model || 'gemini-4-hydrogen';
+  const primaryModel =
+    requestedPrimary === 'gemini-4-hydrogen' && isHydrogenCoolingDown()
+      ? 'gemini-3.1-flash-lite'
+      : requestedPrimary;
+  const fallbackModel =
+    primaryModel === 'gemini-4-hydrogen'
+      ? 'gemini-3.1-flash-lite'
+      : isHydrogenCoolingDown()
+        ? null
+        : 'gemini-4-hydrogen';
+
+  try {
+    return await ai.models.generateContent({
+      ...params,
+      config: adaptConfigForModel(params.config, primaryModel),
+      model: primaryModel,
+    } as GenerateContentParams);
+  } catch (err) {
+    if (primaryModel === 'gemini-4-hydrogen' && isQuotaOrRateLimitError(err)) {
+      markHydrogenCooldown();
+    }
+    if (!isTransientGeminiError(err) || !fallbackModel) {
+      throw err;
+    }
+    return await ai.models.generateContent({
+      ...params,
+      config: adaptConfigForModel(params.config, fallbackModel),
+      model: fallbackModel,
+    } as GenerateContentParams);
+  }
+}
+
+function measureWavSpeechStats(wavBase64: string): {
+  validWav: boolean;
+  rms: number;
+  pitchHz?: number;
+} {
+  try {
+    const buf = Buffer.from(wavBase64, 'base64');
+    if (
+      buf.length < 44 + 1600 ||
+      buf.toString('ascii', 0, 4) !== 'RIFF' ||
+      buf.toString('ascii', 8, 12) !== 'WAVE'
+    ) {
+      return { validWav: false, rms: 0 };
+    }
+    const sampleRate = buf.readUInt32LE(24) || 16000;
+    const bitsPerSample = buf.readUInt16LE(34) || 16;
+    if (bitsPerSample !== 16) return { validWav: false, rms: 0 };
+    const totalSamples = Math.floor((buf.length - 44) / 2);
+    const samples = new Float32Array(totalSamples);
+    let sumSq = 0;
+    for (let i = 0; i < totalSamples; i++) {
+      const s = buf.readInt16LE(44 + i * 2) / 32768;
+      samples[i] = s;
+      sumSq += s * s;
+    }
+    const rms = totalSamples > 0 ? Math.sqrt(sumSq / totalSamples) : 0;
+
+    // Estimate median fundamental pitch
+    const frameSize = 1024;
+    const hopSize = 512;
+    const minLag = Math.max(10, Math.floor(sampleRate / 340));
+    const maxLag = Math.max(minLag + 5, Math.floor(sampleRate / 65));
+    const pitches: number[] = [];
+    for (let start = 0; start + frameSize <= samples.length; start += hopSize) {
+      let energy = 0;
+      for (let i = 0; i < frameSize; i++) {
+        energy += samples[start + i] * samples[start + i];
+      }
+      if (Math.sqrt(energy / frameSize) < 0.015) continue;
+      let bestLag = -1;
+      let bestCorr = 0;
+      for (let lag = minLag; lag <= maxLag; lag++) {
+        let corr = 0;
+        let normA = 0;
+        let normB = 0;
+        for (let i = 0; i < frameSize - lag; i++) {
+          const a = samples[start + i];
+          const b = samples[start + i + lag];
+          corr += a * b;
+          normA += a * a;
+          normB += b * b;
+        }
+        const denom = Math.sqrt(normA * normB);
+        const norm = denom > 0 ? corr / denom : 0;
+        if (norm > bestCorr) {
+          bestCorr = norm;
+          bestLag = lag;
+        }
+      }
+      if (bestLag > 0 && bestCorr > 0.6) {
+        pitches.push(sampleRate / bestLag);
+      }
+    }
+    let pitchHz: number | undefined;
+    if (pitches.length >= 3) {
+      pitches.sort((a, b) => a - b);
+      pitchHz = Math.round(pitches[Math.floor(pitches.length / 2)]);
+    }
+    return { validWav: true, rms, pitchHz };
+  } catch {
+    return { validWav: false, rms: 0 };
+  }
+}
+
+async function verifyOwnerSpeaker(
+  ai: GoogleGenAI,
+  candidateAudioBase64: string,
+  candidateMimeType: string,
+  ownerAudioBase64: string,
+  ownerMimeType: string,
+  ownerPitchHz?: number
+): Promise<{
+  isOwner: boolean;
+  speechDetected: boolean;
+  confidence: 'high' | 'medium' | 'low';
+  reason: string;
+}> {
+  if ((candidateMimeType || 'audio/wav').includes('wav')) {
+    const stats = measureWavSpeechStats(candidateAudioBase64);
+    if (stats.validWav && stats.rms < 0.005) {
+      return {
+        isOwner: false,
+        speechDetected: false,
+        confidence: 'high',
+        reason: 'Silence or low mic signal ignored.',
+      };
+    }
+    if (
+      stats.validWav &&
+      typeof ownerPitchHz === 'number' &&
+      ownerPitchHz > 0 &&
+      typeof stats.pitchHz === 'number' &&
+      stats.pitchHz > 0
+    ) {
+      const ratio = stats.pitchHz / ownerPitchHz;
+      if (ratio < 0.55 || ratio > 1.75) {
+        return {
+          isOwner: false,
+          speechDetected: true,
+          confidence: 'high',
+          reason: `Vocal pitch mismatch (${stats.pitchHz}Hz vs owner ${ownerPitchHz}Hz).`,
+        };
+      }
+    }
+  }
+
+  const pitchHint =
+    typeof ownerPitchHz === 'number' && ownerPitchHz > 0
+      ? ` (Owner baseline fundamental pitch ~${ownerPitchHz} Hz.)`
+      : '';
+  const contents = {
+    parts: [
+      {
+        text: `Audio 1 — Enrolled Authorized Owner Voice Reference${pitchHint}:`,
+      },
+      {
+        inlineData: {
+          mimeType: ownerMimeType || 'audio/wav',
+          data: ownerAudioBase64,
+        },
+      },
+      {
+        text: 'Audio 2 — Incoming Speaker Audio to Verify:',
+      },
+      {
+        inlineData: {
+          mimeType: candidateMimeType || 'audio/wav',
+          data: candidateAudioBase64,
+        },
+      },
+      {
+        text: [
+          'You are a strict biometric speaker verification gate.',
+          'First determine if Audio 2 contains clear, natural spoken human words (speechDetected=true) or only silence, background noise, clicks, breathing, music, humming, or synthetic test tones (speechDetected=false).',
+          'If speechDetected=true, compare the vocal identity of the person speaking in Audio 2 against the authorized owner in Audio 1.',
+          'Focus strictly on vocal identity: vocal timbre, pitch register, vocal tract resonance, breathiness, articulation, and cadence.',
+          'Ignore differences in spoken words, language (English, Hindi, Hinglish), or microphone volume.',
+          'Rules:',
+          '- If Audio 1 or Audio 2 is a pure tone, beep, or lacks clear natural spoken words, set speechDetected=false and isOwner=false.',
+          '- Set isOwner=true ONLY if speechDetected=true AND you are confident Audio 2 comes from the EXACT SAME human speaker as Audio 1.',
+          '- If there is doubt or Audio 2 sounds like a different person (different pitch/timbre/gender/age/speaker) or multiple voices, set isOwner=false.',
+          '- Keep reason short (max 10 words).',
+        ].join('\n'),
+      },
+    ],
+  };
+
+  // Prioritize flash-lite so Voice Lock preserves gemini-4-hydrogen daily quota
+  const modelsToTry = isHydrogenCoolingDown()
+    ? (['gemini-3.1-flash-lite'] as const)
+    : (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const);
+  let response: Awaited<ReturnType<GoogleGenAI['models']['generateContent']>> | null =
+    null;
+  let lastErr: unknown = null;
+
+  for (let attempt = 0; attempt < modelsToTry.length; attempt++) {
+    const model = modelsToTry[attempt];
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents,
+        config: {
+          thinkingConfig: {
+            thinkingLevel: ThinkingLevel.LOW,
+          },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              speechDetected: { type: Type.BOOLEAN },
+              isOwner: { type: Type.BOOLEAN },
+              confidence: {
+                type: Type.STRING,
+                description: 'One of: high, medium, low',
+              },
+              reason: { type: Type.STRING },
+            },
+            required: ['speechDetected', 'isOwner', 'confidence', 'reason'],
+          },
+        },
+      });
+      break;
+    } catch (err) {
+      if (model === 'gemini-4-hydrogen' && isQuotaOrRateLimitError(err)) {
+        markHydrogenCooldown();
+      }
+      lastErr = err;
+      if (!isTransientGeminiError(err) || attempt === modelsToTry.length - 1) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }
+
+  if (!response) {
+    throw lastErr || new Error('Voice verification unavailable.');
+  }
+
+  try {
+    const parsed = JSON.parse((response.text || '{}').trim()) as {
+      speechDetected?: boolean;
+      isOwner?: boolean;
+      confidence?: string;
+      reason?: string;
+    };
+    const speechDetected =
+      typeof parsed.speechDetected === 'boolean' ? parsed.speechDetected : true;
+    const conf =
+      parsed.confidence === 'high' ||
+      parsed.confidence === 'medium' ||
+      parsed.confidence === 'low'
+        ? parsed.confidence
+        : 'low';
+    const accepted = speechDetected && Boolean(parsed.isOwner) && conf !== 'low';
+    return {
+      isOwner: accepted,
+      speechDetected,
+      confidence: conf,
+      reason:
+        parsed.reason?.trim() ||
+        (!speechDetected
+          ? 'No clear human speech.'
+          : accepted
+            ? 'Owner voice verified.'
+            : 'Different speaker detected.'),
+    };
+  } catch {
+    return {
+      isOwner: false,
+      speechDetected: true,
+      confidence: 'low',
+      reason: 'Could not verify speaker identity.',
+    };
+  }
+}
+
+type SvgAspectRatio = '1:1' | '16:9' | '4:3' | '3:4';
+
+function getAspectDimensions(rawRatio?: string): {
+  aspectRatio: SvgAspectRatio;
+  width: number;
+  height: number;
+} {
+  if (rawRatio === '16:9') return { aspectRatio: '16:9', width: 1280, height: 720 };
+  if (rawRatio === '4:3') return { aspectRatio: '4:3', width: 960, height: 720 };
+  if (rawRatio === '3:4') return { aspectRatio: '3:4', width: 720, height: 960 };
+  return { aspectRatio: '1:1', width: 800, height: 800 };
+}
+
+function sanitizeSvgMarkup(
+  rawSvg: string,
+  width: number,
+  height: number
+): string {
+  const match = rawSvg.match(/<svg[\s\S]*<\/svg>/i);
+  if (!match) {
+    throw new Error('Generated response did not contain valid SVG markup.');
+  }
+  let svg = match[0]
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<foreignObject[\s\S]*?>[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<iframe[\s\S]*?>[\s\S]*?<\/iframe>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(/javascript:/gi, '')
+    .replace(/(?:xlink:)?href\s*=\s*(?:"https?:\/\/[^"]*"|'https?:\/\/[^']*')/gi, '');
+
+  const openTagMatch = svg.match(/^<svg([^>]*)>/i);
+  if (openTagMatch) {
+    let attrs = openTagMatch[1] || '';
+    if (!/xmlns\s*=/i.test(attrs)) {
+      attrs += ' xmlns="http://www.w3.org/2000/svg"';
+    }
+    if (!/viewBox\s*=/i.test(attrs)) {
+      attrs += ` viewBox="0 0 ${width} ${height}"`;
+    }
+    if (!/width\s*=/i.test(attrs)) {
+      attrs += ` width="${width}"`;
+    }
+    if (!/height\s*=/i.test(attrs)) {
+      attrs += ` height="${height}"`;
+    }
+    svg = `<svg${attrs}>` + svg.slice(openTagMatch[0].length);
+  }
+  return svg;
+}
+
+async function generateSvgArtwork(
+  ai: GoogleGenAI,
+  input: {
+    prompt: string;
+    title?: string;
+    aspectRatio?: string;
+    style?: string;
+  }
+): Promise<{
+  title: string;
+  caption: string;
+  svg: string;
+  width: number;
+  height: number;
+  aspectRatio: SvgAspectRatio;
+  style: string;
+}> {
+  const dims = getAspectDimensions(input.aspectRatio);
+  const style = (input.style || 'illustration').trim().slice(0, 40) || 'illustration';
+  const promptText = input.prompt.trim().slice(0, 1500);
+
+  const response = await generateContentWithFallback(ai, {
+    model: 'gemini-4-hydrogen',
+    contents: [
+      {
+        role: 'user',
+        parts: [
+          {
+            text: [
+              `Create a rich, detailed, self-contained SVG graphic for: "${promptText}".`,
+              input.title ? `Preferred title: ${input.title}` : '',
+              `Style: ${style}.`,
+              `Canvas dimensions: viewBox="0 0 ${dims.width} ${dims.height}" width="${dims.width}" height="${dims.height}".`,
+              'Craftsmanship requirements:',
+              '- Build layered, visually striking vector artwork using <defs> (<linearGradient>, <radialGradient>, <filter> glow/blur if helpful), clean silhouettes, geometric details, atmospheric background, foreground subject, lighting highlights, and crisp typography only where appropriate.',
+              '- Ensure high visual contrast, balanced composition centered within the viewBox, and an intentional curated color palette.',
+              '- Output MUST be strictly self-contained pure SVG: NO <script>, NO <foreignObject>, NO event attributes (onload/onclick), NO external URLs or <image href="http...">.',
+              '- Return JSON matching the schema with title, short 1-sentence caption, and complete svgCode.',
+            ]
+              .filter(Boolean)
+              .join('\n'),
+          },
+        ],
+      },
+    ],
+    config: {
+      thinkingConfig: {
+        thinkingLevel: ThinkingLevel.MEDIUM,
+      },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          caption: { type: Type.STRING },
+          svgCode: { type: Type.STRING },
+        },
+        required: ['title', 'caption', 'svgCode'],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text || '{}').trim()) as {
+    title?: string;
+    caption?: string;
+    svgCode?: string;
+  };
+
+  const sanitizedSvg = sanitizeSvgMarkup(
+    String(parsed.svgCode || ''),
+    dims.width,
+    dims.height
+  );
+
+  return {
+    title: String(parsed.title || input.title || 'Generated Graphic').trim().slice(0, 80),
+    caption: String(parsed.caption || '').trim().slice(0, 240),
+    svg: sanitizedSvg,
+    width: dims.width,
+    height: dims.height,
+    aspectRatio: dims.aspectRatio,
+    style,
+  };
+}
+
+interface VerifiedPhotoResult {
+  id: string;
+  title: string;
+  description?: string;
+  imageUrl: string;
+  sourceUrl: string;
+  sourceName: string;
+  width?: number;
+  height?: number;
+  author?: string;
+  license?: string;
+}
+
+const WIKIMEDIA_USER_AGENT = 'JarvisPersonalAssistant/1.0 (https://aistudio.google.com)';
+
+function stripHtmlTags(raw: string): string {
+  return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function toProxiedWikimediaUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' || parsed.hostname !== 'upload.wikimedia.org') {
+      return null;
+    }
+    return `/api/photos/image?url=${encodeURIComponent(parsed.toString())}`;
+  } catch {
+    return null;
+  }
+}
+
+async function searchVerifiedPhotos(
+  rawQuery: string,
+  rawLimit = 4
+): Promise<VerifiedPhotoResult[]> {
+  const query = rawQuery.trim().slice(0, 160);
+  if (!query) return [];
+  const limit = Math.max(1, Math.min(4, Math.round(Number(rawLimit) || 4)));
+
+  const results: VerifiedPhotoResult[] = [];
+  const seenUrls = new Set<string>();
+
+  try {
+    const wikiUrl =
+      'https://en.wikipedia.org/w/api.php?' +
+      new URLSearchParams({
+        action: 'query',
+        generator: 'search',
+        gsrsearch: query,
+        gsrlimit: '6',
+        prop: 'pageimages|extracts|info',
+        piprop: 'thumbnail',
+        pithumbsize: '960',
+        exintro: '1',
+        explaintext: '1',
+        exsentences: '2',
+        inprop: 'url',
+        format: 'json',
+      }).toString();
+
+    const wikiResp = await fetch(wikiUrl, {
+      headers: { 'User-Agent': WIKIMEDIA_USER_AGENT },
+      signal: AbortSignal.timeout(6500),
+    });
+
+    if (wikiResp.ok) {
+      const data = (await wikiResp.json()) as {
+        query?: {
+          pages?: Record<
+            string,
+            {
+              pageid?: number;
+              index?: number;
+              title?: string;
+              extract?: string;
+              fullurl?: string;
+              thumbnail?: { source?: string; width?: number; height?: number };
+            }
+          >;
+        };
+      };
+
+      const pages = Object.values(data.query?.pages || {}).sort(
+        (a, b) => (a.index ?? 99) - (b.index ?? 99)
+      );
+
+      for (const page of pages) {
+        if (results.length >= limit) break;
+        const thumbSrc = page.thumbnail?.source;
+        if (!thumbSrc) continue;
+        if (/\.svg(\.png)?$/i.test(thumbSrc)) continue;
+        const proxied = toProxiedWikimediaUrl(thumbSrc);
+        if (!proxied || seenUrls.has(thumbSrc)) continue;
+        seenUrls.add(thumbSrc);
+
+        results.push({
+          id: `wiki_${page.pageid || results.length}`,
+          title: String(page.title || query).slice(0, 100),
+          description: page.extract ? String(page.extract).slice(0, 220) : undefined,
+          imageUrl: proxied,
+          sourceUrl:
+            page.fullurl ||
+            `https://en.wikipedia.org/wiki/${encodeURIComponent(page.title || query)}`,
+          sourceName: 'Wikipedia',
+          width: page.thumbnail?.width,
+          height: page.thumbnail?.height,
+        });
+      }
+    }
+  } catch (err) {
+    console.warn('Wikipedia photo lookup error:', err);
+  }
+
+  if (results.length < limit) {
+    try {
+      const commonsUrl =
+        'https://commons.wikimedia.org/w/api.php?' +
+        new URLSearchParams({
+          action: 'query',
+          generator: 'search',
+          gsrnamespace: '6',
+          gsrsearch: `${query} filetype:bitmap`,
+          gsrlimit: '8',
+          prop: 'imageinfo|info',
+          iiprop: 'url|extmetadata|size|mime',
+          iiurlwidth: '960',
+          inprop: 'url',
+          format: 'json',
+        }).toString();
+
+      const commonsResp = await fetch(commonsUrl, {
+        headers: { 'User-Agent': WIKIMEDIA_USER_AGENT },
+        signal: AbortSignal.timeout(6500),
+      });
+
+      if (commonsResp.ok) {
+        const data = (await commonsResp.json()) as {
+          query?: {
+            pages?: Record<
+              string,
+              {
+                pageid?: number;
+                index?: number;
+                title?: string;
+                fullurl?: string;
+                imageinfo?: Array<{
+                  thumburl?: string;
+                  url?: string;
+                  thumbwidth?: number;
+                  thumbheight?: number;
+                  width?: number;
+                  height?: number;
+                  mime?: string;
+                  extmetadata?: {
+                    Artist?: { value?: string };
+                    LicenseShortName?: { value?: string };
+                    ImageDescription?: { value?: string };
+                  };
+                }>;
+              }
+            >;
+          };
+        };
+
+        const pages = Object.values(data.query?.pages || {}).sort(
+          (a, b) => (a.index ?? 99) - (b.index ?? 99)
+        );
+
+        for (const page of pages) {
+          if (results.length >= limit) break;
+          const info = page.imageinfo?.[0];
+          if (!info) continue;
+          const mime = String(info.mime || '').toLowerCase();
+          if (
+            mime !== 'image/jpeg' &&
+            mime !== 'image/png' &&
+            mime !== 'image/webp'
+          ) {
+            continue;
+          }
+          const imgSrc = info.thumburl || info.url;
+          if (!imgSrc || seenUrls.has(imgSrc)) continue;
+          const proxied = toProxiedWikimediaUrl(imgSrc);
+          if (!proxied) continue;
+          seenUrls.add(imgSrc);
+
+          const cleanTitle = String(page.title || query)
+            .replace(/^File:/i, '')
+            .replace(/\.[a-z0-9]{2,5}$/i, '')
+            .replace(/_/g, ' ')
+            .slice(0, 100);
+          const rawDesc = info.extmetadata?.ImageDescription?.value;
+          const rawAuthor = info.extmetadata?.Artist?.value;
+          const rawLicense = info.extmetadata?.LicenseShortName?.value;
+
+          results.push({
+            id: `commons_${page.pageid || results.length}`,
+            title: cleanTitle,
+            description: rawDesc ? stripHtmlTags(rawDesc).slice(0, 220) : undefined,
+            imageUrl: proxied,
+            sourceUrl:
+              page.fullurl ||
+              `https://commons.wikimedia.org/wiki/${encodeURIComponent(page.title || '')}`,
+            sourceName: 'Wikimedia Commons',
+            width: info.thumbwidth || info.width,
+            height: info.thumbheight || info.height,
+            author: rawAuthor ? stripHtmlTags(rawAuthor).slice(0, 60) : undefined,
+            license: rawLicense ? stripHtmlTags(rawLicense).slice(0, 40) : undefined,
+          });
+        }
+      }
+    } catch (err) {
+      console.warn('Wikimedia Commons photo lookup error:', err);
+    }
+  }
+
+  return results;
+}
+
+interface ComposedSongResult {
+  title: string;
+  prompt: string;
+  language: string;
+  genre: string;
+  mood: string;
+  tempoBpm: number;
+  musicalKey: string;
+  chordProgression: string[];
+  lyrics: string;
+  vocalStyle: string;
+  voiceName: string;
+  audioBase64: string;
+  mimeType: string;
+}
+
+async function composeAndSingSong(
+  ai: GoogleGenAI,
+  speechAi: GoogleGenAI,
+  input: {
+    prompt: string;
+    language?: string;
+    genre?: string;
+    mood?: string;
+    voiceName?: string;
+  }
+): Promise<ComposedSongResult> {
+  const cleanPrompt = String(input.prompt || 'A joyful original melody').trim().slice(0, 400);
+  const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
+  const selectedVoice = allowedVoices.includes(String(input.voiceName || ''))
+    ? String(input.voiceName)
+    : 'Charon';
+
+  const composePrompt = [
+    'Compose an original, singable, rhythmic short song for Jarvis to sing aloud.',
+    `Topic / Request: "${cleanPrompt}"`,
+    input.language ? `Preferred Language: ${input.language}` : 'Match the user language naturally (Hindi/Hinglish Devanagari or Romanized Hindi, or English).',
+    input.genre ? `Genre / Style: ${input.genre}` : 'Choose a catchy genre (e.g., Lo-Fi Bollywood, Acoustic Pop, Sufi Soul, Rap, Lullaby).',
+    input.mood ? `Mood: ${input.mood}` : '',
+    'Requirements:',
+    '1. Write 8 to 10 short musical lines with strong rhythm and rhyme (split neatly into [Verse] and [Chorus]). Keep total singingScript between 55 and 110 words so vocal synthesis sings smoothly.',
+    '2. Provide singingScript: the exact lines formatted for musical singing cadence (no section brackets like [Verse], include gentle commas, elongated phrasing, and occasional <breath> between verse and chorus).',
+    '3. Provide vocalStyle: expressive singing style guidance (e.g., "Warm melodic Bollywood singer singing softly with sustained notes, musical rhythm, and gentle vibrato").',
+    '4. Provide tempoBpm (integer 72 to 128), musicalKey (e.g., "Am" or "C Major"), and chordProgression (array of 4 simple chord symbols like ["Am", "F", "C", "G"]).',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const metaRes = await generateContentWithFallback(ai, {
+    model: 'gemini-4-hydrogen',
+    contents: composePrompt,
+    config: {
+      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          title: { type: Type.STRING },
+          language: { type: Type.STRING },
+          genre: { type: Type.STRING },
+          mood: { type: Type.STRING },
+          tempoBpm: { type: Type.INTEGER },
+          musicalKey: { type: Type.STRING },
+          chordProgression: {
+            type: Type.ARRAY,
+            items: { type: Type.STRING },
+          },
+          lyrics: { type: Type.STRING },
+          singingScript: { type: Type.STRING },
+          vocalStyle: { type: Type.STRING },
+        },
+        required: [
+          'title',
+          'language',
+          'genre',
+          'mood',
+          'tempoBpm',
+          'musicalKey',
+          'chordProgression',
+          'lyrics',
+          'singingScript',
+          'vocalStyle',
+        ],
+      },
+    },
+  });
+
+  const parsed = JSON.parse(metaRes.text || '{}') as {
+    title?: string;
+    language?: string;
+    genre?: string;
+    mood?: string;
+    tempoBpm?: number;
+    musicalKey?: string;
+    chordProgression?: string[];
+    lyrics?: string;
+    singingScript?: string;
+    vocalStyle?: string;
+  };
+
+  const title = (parsed.title || 'Jarvis Melody').trim().slice(0, 80);
+  const lyrics = (parsed.lyrics || cleanPrompt).trim().slice(0, 1400);
+  const rawScript = (parsed.singingScript || lyrics)
+    .replace(/\[[^\]]+\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 1200);
+  const singingScript = rawScript || cleanPrompt;
+  const vocalStyle = (
+    parsed.vocalStyle ||
+    'Warm, melodic, rhythmic singer performing expressively with gentle sustained phrases'
+  ).slice(0, 200);
+  const tempoBpm = Math.max(
+    68,
+    Math.min(136, Number(parsed.tempoBpm) || 92)
+  );
+  const chordProgression =
+    Array.isArray(parsed.chordProgression) && parsed.chordProgression.length > 0
+      ? parsed.chordProgression.slice(0, 6).map((c) => String(c).trim()).filter(Boolean)
+      : ['Am', 'F', 'C', 'G'];
+
+  const synthesizeVocals = async (modelName: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts') => {
+    return await speechAi.models.generateContent({
+      model: modelName,
+      contents: [
+        {
+          role: 'user',
+          parts: [
+            {
+              text: singingScript,
+              speechMetadata: {
+                style: vocalStyle,
+              },
+            },
+          ],
+        },
+      ],
+      config: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: { voiceName: selectedVoice },
+          },
+        },
+      },
+    });
+  };
+
+  let ttsRes;
+  try {
+    ttsRes = await synthesizeVocals('gemini-3.8-flash-tts');
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (
+      isTransientGeminiError(err) ||
+      msg.includes('404') ||
+      msg.includes('NOT_FOUND') ||
+      msg.includes('INVALID_ARGUMENT')
+    ) {
+      ttsRes = await synthesizeVocals('gemini-3.8-flash-lite-tts');
+    } else {
+      throw err;
+    }
+  }
+
+  const audioBase64 =
+    ttsRes.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+  if (!audioBase64) {
+    throw new Error('Vocal synthesis returned no audio.');
+  }
+
+  return {
+    title,
+    prompt: cleanPrompt,
+    language: parsed.language || input.language || 'Hindi / Hinglish',
+    genre: parsed.genre || input.genre || 'Acoustic Pop',
+    mood: parsed.mood || input.mood || 'Warm',
+    tempoBpm,
+    musicalKey: parsed.musicalKey || 'Am',
+    chordProgression,
+    lyrics,
+    vocalStyle,
+    voiceName: selectedVoice,
+    audioBase64,
+    mimeType: 'audio/wav',
+  };
+}
+
+async function startServer() {
+  const app = express();
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (
+      origin &&
+      (origin === 'capacitor://localhost' ||
+        origin === 'http://localhost' ||
+        origin === 'https://localhost' ||
+        /^https?:\/\/localhost(:\d+)?$/i.test(origin))
+    ) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+  app.use(express.json({ limit: '15mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.post('/api/chat', async (req, res) => {
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+
+    let clientAborted = false;
+    res.on('close', () => {
+      if (!res.writableFinished) {
+        clientAborted = true;
+      }
+    });
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (clientAborted || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    try {
+      const {
+        messages = [],
+        profile = {},
+        memories = [],
+        tasks = [],
+        notes = [],
+        contacts = [],
+        connectedApps = [],
+        smartDevices = [],
+        smartRoutines = [],
+        systemPermissions = [],
+        googleWorkspace,
+        screenContext,
+        currentLocation,
+        liveScreenFrameBase64,
+        useWebSearch = true,
+        thinkingMode = 'smart',
+      } = req.body as {
+        messages: IncomingMessage[];
+        profile: IncomingProfile;
+        memories: Array<{ fact: string; category: string }>;
+        tasks: Array<{ title: string; completed: boolean; priority: string; dueLabel?: string }>;
+        notes: Array<{ title: string; content: string }>;
+        contacts: Array<{ name: string; phone: string; relation: string }>;
+        connectedApps?: IncomingConnectedApp[];
+        smartDevices?: IncomingSmartDevice[];
+        smartRoutines?: IncomingSmartRoutine[];
+        systemPermissions?: IncomingPermissionPolicy[];
+        googleWorkspace?: IncomingWorkspaceContext;
+        screenContext?: IncomingScreenContext;
+        currentLocation?: IncomingLocationContext;
+        liveScreenFrameBase64?: string;
+        useWebSearch: boolean;
+        thinkingMode: 'fast' | 'smart' | 'deep';
+      };
+
+      const ai = getAiClient();
+      const systemInstruction = buildSystemInstruction(
+        profile,
+        memories,
+        tasks,
+        notes,
+        contacts,
+        false,
+        googleWorkspace,
+        connectedApps,
+        smartDevices,
+        smartRoutines,
+        systemPermissions,
+        screenContext,
+        currentLocation
+      );
+
+      const recentMessages = messages.slice(-24);
+      const contents: Content[] = recentMessages.map((m, idx) => {
+        const parts: Part[] = [];
+        if (m.attachments && m.attachments.length > 0) {
+          for (const att of m.attachments) {
+            if (
+              att.mimeType.startsWith('text/') ||
+              att.mimeType === 'application/json' ||
+              att.mimeType === 'image/svg+xml'
+            ) {
+              try {
+                const decoded = Buffer.from(att.dataBase64, 'base64').toString('utf8');
+                parts.push({
+                  text: `[Attached file: ${att.name} (${att.mimeType})]\n${decoded.slice(0, 12000)}`,
+                });
+              } catch {
+                parts.push({ text: `[Attached file: ${att.name}]` });
+              }
+            } else {
+              parts.push({
+                inlineData: {
+                  mimeType: att.mimeType,
+                  data: att.dataBase64,
+                },
+              });
+            }
+          }
+        }
+        const isLastUserMessage =
+          idx === recentMessages.length - 1 && m.role === 'user';
+        if (
+          isLastUserMessage &&
+          typeof liveScreenFrameBase64 === 'string' &&
+          liveScreenFrameBase64.length > 64 &&
+          liveScreenFrameBase64.length < 4_000_000
+        ) {
+          parts.push({
+            inlineData: {
+              mimeType: 'image/jpeg',
+              data: liveScreenFrameBase64,
+            },
+          });
+          parts.push({
+            text: '[Live Shared Screen Frame attached automatically from active Screen Share]',
+          });
+        }
+        if (m.content?.trim()) {
+          parts.push({ text: m.content });
+        }
+        if (parts.length === 0) {
+          parts.push({ text: ' ' });
+        }
+        return {
+          role: m.role === 'assistant' ? 'model' : 'user',
+          parts,
+        };
+      });
+
+      const tools = useWebSearch
+        ? [{ googleSearch: {} }, { functionDeclarations: toolDeclarations }]
+        : [{ functionDeclarations: toolDeclarations }];
+
+      const thinkingLevel =
+        thinkingMode === 'deep'
+          ? ThinkingLevel.XHIGH
+          : thinkingMode === 'fast'
+            ? ThinkingLevel.LOW
+            : ThinkingLevel.HIGH;
+
+      const config = {
+        systemInstruction,
+        thinkingConfig: {
+          thinkingLevel,
+        },
+        tools,
+        ...(useWebSearch
+          ? { toolConfig: { includeServerSideToolInvocations: true } }
+          : {}),
+      };
+
+      const seenSources = new Map<string, { uri: string; title: string }>();
+
+      let chatModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite' =
+        isHydrogenCoolingDown() ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+
+      for (let step = 0; step < 3; step++) {
+        if (clientAborted || res.writableEnded) break;
+        const modelParts: Part[] = [];
+        const pendingFunctionCalls: Array<{
+          id?: string;
+          name: string;
+          args: Record<string, unknown>;
+        }> = [];
+
+        let emittedAnyText = false;
+        const runStepStream = async (modelToUse: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
+          const stepConfig =
+            modelToUse === 'gemini-3.1-flash-lite' && thinkingLevel === ThinkingLevel.XHIGH
+              ? {
+                  ...config,
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
+                }
+              : config;
+          const stream = await ai.models.generateContentStream({
+            model: modelToUse,
+            contents,
+            config: stepConfig,
+          });
+
+          for await (const chunk of stream) {
+            if (clientAborted || res.writableEnded) break;
+            if (chunk.text) {
+              emittedAnyText = true;
+              sendEvent({ type: 'chunk', text: chunk.text });
+            }
+
+            const candidateParts = chunk.candidates?.[0]?.content?.parts;
+            if (candidateParts && candidateParts.length > 0) {
+              for (const part of candidateParts) {
+                modelParts.push(part);
+                if (part.functionCall?.name) {
+                  pendingFunctionCalls.push({
+                    id: part.functionCall.id,
+                    name: part.functionCall.name,
+                    args: (part.functionCall.args as Record<string, unknown>) || {},
+                  });
+                }
+              }
+            }
+
+            const groundingChunks =
+              chunk.candidates?.[0]?.groundingMetadata?.groundingChunks;
+            if (groundingChunks) {
+              for (const gc of groundingChunks) {
+                if (gc.web?.uri) {
+                  seenSources.set(gc.web.uri, {
+                    uri: gc.web.uri,
+                    title: gc.web.title || gc.web.uri,
+                  });
+                }
+              }
+            }
+          }
+        };
+
+        try {
+          await runStepStream(chatModel);
+        } catch (stepErr) {
+          if (
+            chatModel === 'gemini-4-hydrogen' &&
+            isQuotaOrRateLimitError(stepErr)
+          ) {
+            markHydrogenCooldown();
+          }
+          if (
+            !emittedAnyText &&
+            !clientAborted &&
+            chatModel === 'gemini-4-hydrogen' &&
+            isTransientGeminiError(stepErr)
+          ) {
+            modelParts.length = 0;
+            pendingFunctionCalls.length = 0;
+            chatModel = 'gemini-3.1-flash-lite';
+            await runStepStream(chatModel);
+          } else {
+            throw stepErr;
+          }
+        }
+
+        if (pendingFunctionCalls.length === 0 || clientAborted) {
+          break;
+        }
+
+        const functionResponseParts: Part[] = [];
+        for (const call of pendingFunctionCalls) {
+          let emittedArgs: Record<string, unknown> = { ...call.args };
+          let toolResult = { status: 'ok', message: 'Action completed.' };
+
+          if (call.name === 'generate_svg_image') {
+            try {
+              const generated = await generateSvgArtwork(ai, {
+                prompt: String(call.args.prompt || 'Futuristic vector emblem'),
+                title: call.args.title ? String(call.args.title) : undefined,
+                aspectRatio: call.args.aspectRatio
+                  ? String(call.args.aspectRatio)
+                  : undefined,
+                style: call.args.style ? String(call.args.style) : undefined,
+              });
+              emittedArgs = {
+                ...call.args,
+                title: generated.title,
+                caption: generated.caption,
+                svg: generated.svg,
+                width: generated.width,
+                height: generated.height,
+                aspectRatio: generated.aspectRatio,
+                style: generated.style,
+              };
+              toolResult = {
+                status: 'ok',
+                message: `Generated SVG & PNG graphic "${generated.title}" (${generated.width}x${generated.height}) and displayed it inline.`,
+              };
+            } catch (svgErr) {
+              const msg = formatErrorMessage(svgErr);
+              emittedArgs = { ...call.args, error: msg };
+              toolResult = {
+                status: 'error',
+                message: `Could not generate SVG graphic: ${msg}`,
+              };
+            }
+          } else if (call.name === 'search_photos') {
+            try {
+              const query = String(call.args.query || '').trim();
+              const limit =
+                typeof call.args.limit === 'number' ? call.args.limit : 4;
+              const photos = await searchVerifiedPhotos(query, limit);
+              emittedArgs = {
+                ...call.args,
+                query,
+                photos,
+              };
+              toolResult =
+                photos.length > 0
+                  ? {
+                      status: 'ok',
+                      message: `Displayed ${photos.length} verified photo(s) for "${query}" directly in chat (${photos.map((p) => p.title).join(', ')}).`,
+                    }
+                  : {
+                      status: 'empty',
+                      message: `No verified public photographs were found for "${query}". You may offer to generate a custom SVG/PNG illustration or suggest web search.`,
+                    };
+            } catch (photoErr) {
+              const msg = formatErrorMessage(photoErr);
+              emittedArgs = { ...call.args, error: msg, photos: [] };
+              toolResult = {
+                status: 'error',
+                message: `Photo search failed: ${msg}`,
+              };
+            }
+          } else if (call.name === 'save_memory') {
+            toolResult = {
+              status: 'ok',
+              message: `Saved memory: "${String(call.args.fact || '')}"`,
+            };
+          } else if (call.name === 'create_task') {
+            toolResult = {
+              status: 'ok',
+              message: `Created task: "${String(call.args.title || '')}"`,
+            };
+          } else if (call.name === 'complete_task') {
+            toolResult = {
+              status: 'ok',
+              message: `Marked task matching "${String(call.args.taskTitle || '')}" as completed.`,
+            };
+          } else if (call.name === 'save_note') {
+            toolResult = {
+              status: 'ok',
+              message: `Saved note titled "${String(call.args.title || '')}".`,
+            };
+          } else if (call.name === 'place_call') {
+            toolResult = {
+              status: 'ok',
+              message: `Triggered phone dialer for "${String(call.args.target || '')}".`,
+            };
+          } else if (call.name === 'schedule_calendar_event') {
+            toolResult = {
+              status: 'ok',
+              message: `Prepared Google Calendar event "${String(call.args.summary || '')}" for user confirmation.`,
+            };
+          } else if (call.name === 'send_email') {
+            toolResult = {
+              status: 'ok',
+              message: `Prepared Gmail draft to "${String(call.args.to || '')}" for user confirmation.`,
+            };
+          } else if (call.name === 'create_google_task') {
+            toolResult = {
+              status: 'ok',
+              message: `Prepared Google Task "${String(call.args.title || '')}" for user confirmation.`,
+            };
+          } else if (call.name === 'delete_memory') {
+            toolResult = {
+              status: 'ok',
+              message: call.args.clearAll
+                ? 'Cleared all saved memories.'
+                : `Removed memory matching "${String(call.args.query || '')}".`,
+            };
+          } else if (call.name === 'update_persona') {
+            toolResult = {
+              status: 'ok',
+              message: `Updated settings: ${Object.keys(call.args).join(', ') || 'persona'}.`,
+            };
+          } else if (call.name === 'delete_task') {
+            toolResult = {
+              status: 'ok',
+              message: `Deleted task matching "${String(call.args.taskTitle || '')}".`,
+            };
+          } else if (call.name === 'delete_note') {
+            toolResult = {
+              status: 'ok',
+              message: `Deleted note matching "${String(call.args.noteTitle || '')}".`,
+            };
+          } else if (call.name === 'set_app_control') {
+            toolResult = {
+              status: 'ok',
+              message: 'Updated app theme or view as requested.',
+            };
+          } else if (call.name === 'send_whatsapp') {
+            toolResult = {
+              status: 'ok',
+              message: `Prepared WhatsApp message for "${String(call.args.target || 'contact')}" and opened WhatsApp launcher.`,
+            };
+          } else if (call.name === 'send_sms') {
+            toolResult = {
+              status: 'ok',
+              message: `Prepared SMS to "${String(call.args.target || '')}" and triggered native Messages app.`,
+            };
+          } else if (call.name === 'navigate_maps') {
+            toolResult = {
+              status: 'ok',
+              message: `Opened Google Maps for "${String(call.args.destination || '')}".`,
+            };
+          } else if (call.name === 'play_media') {
+            toolResult = {
+              status: 'ok',
+              message: `Opened ${String(call.args.platform || 'YouTube')} for "${String(call.args.query || '')}".`,
+            };
+          } else if (call.name === 'open_app') {
+            toolResult = {
+              status: 'ok',
+              message: `Launched ${String(call.args.appName || 'app')}${call.args.query ? ` with query "${String(call.args.query)}"` : ''}.`,
+            };
+          } else if (call.name === 'close_app') {
+            toolResult = {
+              status: 'ok',
+              message: `Processed close request for "${String(call.args.appName || 'app')}"${call.args.disconnect ? ' (and paused connection)' : ''}.`,
+            };
+          } else if (call.name === 'share_content') {
+            toolResult = {
+              status: 'ok',
+              message: `Prepared content "${String(call.args.title || 'Shared text')}" for phone Share Sheet.`,
+            };
+          } else if (call.name === 'control_smart_device') {
+            toolResult = {
+              status: 'ok',
+              message: `Executed smart home command (${String(call.args.action || 'toggle')}) on "${String(call.args.target || 'device')}".`,
+            };
+          } else if (call.name === 'run_smart_routine') {
+            toolResult = {
+              status: 'ok',
+              message: `Triggered smart home routine "${String(call.args.routineName || '')}".`,
+            };
+          } else if (call.name === 'manage_smart_routine') {
+            toolResult = {
+              status: 'ok',
+              message: `Updated smart home routine "${String(call.args.name || '')}" (${String(call.args.mode || 'create')}).`,
+            };
+          } else if (call.name === 'analyze_vision') {
+            toolResult = {
+              status: 'ok',
+              message: `Opened Vision neural scanner in "${String(call.args.mode || 'detect')}" mode for camera inspection.`,
+            };
+          } else if (call.name === 'control_internal_app') {
+            toolResult = {
+              status: 'ok',
+              message: `Executed internal app control "${String(call.args.action || '')}"${call.args.target ? ` on "${String(call.args.target)}"` : ''}.`,
+            };
+          } else if (call.name === 'set_permission_policy') {
+            toolResult = {
+              status: 'ok',
+              message: `Updated permission policy "${String(call.args.permissionId || '')}" to ${String(call.args.accessLevel || 'ask')}.`,
+            };
+          } else if (call.name === 'control_screen') {
+            const act = String(call.args.action || '');
+            const target = String(call.args.target || '');
+            toolResult = {
+              status: 'ok',
+              message:
+                act === 'start_share'
+                  ? 'Prompted browser Screen Share picker so user can grant access to their screen, window, or tab.'
+                  : act === 'stop_share'
+                    ? 'Stopped active Screen Share stream.'
+                    : act === 'guide_external_target'
+                      ? `Displayed screen target marker at (${String(call.args.xPct ?? 50)}%, ${String(call.args.yPct ?? 50)}%): ${String(call.args.instruction || target)}`
+                      : `Dispatched screen control action "${act}"${target ? ` on "${target}"` : ''}.`,
+            };
+          } else if (call.name === 'inspect_screen') {
+            toolResult = {
+              status: 'ok',
+              message: `Screen inspection requested (${String(call.args.mode || 'describe')}${call.args.focus ? `: ${String(call.args.focus)}` : ''}).`,
+            };
+          } else if (call.name === 'control_external_app') {
+            const act = String(call.args.action || '');
+            const appName = String(call.args.appName || '');
+            const bridgeEnabled = Boolean(screenContext?.externalBridge?.enabled);
+            if (!bridgeEnabled && act !== 'open_app' && act !== 'open_url') {
+              toolResult = {
+                status: 'bridge_required',
+                message: `External Device Bridge is not enabled yet. Tell the user honestly that OS-level "${act}" on external apps requires starting jarvis-device-bridge.mjs from the Apps tab (you can open the Apps tab for them or mark the target on Screen Share).`,
+              };
+            } else {
+              toolResult = {
+                status: 'ok',
+                message: bridgeEnabled
+                  ? `Dispatched external app command "${act}"${appName ? ` for "${appName}"` : ''} to External Device Bridge.`
+                  : `Opened external app fallback launcher for "${appName || String(call.args.text || 'app')}". Full external click/typing automation requires enabling External Device Bridge in the Apps tab.`,
+              };
+            }
+          } else if (call.name === 'diagnose_and_repair_jarvis') {
+            const healMode = String(call.args.mode || 'auto_repair');
+            const symptom = String(call.args.symptom || '').trim();
+            const keyStatus = Boolean(process.env.GEMINI_API_KEY)
+              ? 'Server AI key configured.'
+              : 'Warning: GEMINI_API_KEY missing on server.';
+            toolResult = {
+              status: 'ok',
+              message: `Triggered Jarvis Self-Heal (${healMode})${symptom ? ` for symptom "${symptom}"` : ''}. ${keyStatus} Client diagnostics, storage validation, stuck-stream recovery, and Live Voice reset are executing on the user device.`,
+            };
+          } else if (call.name === 'sing_song') {
+            try {
+              const speechAi = getSpeechAiClient();
+              const song = await composeAndSingSong(ai, speechAi, {
+                prompt: String(call.args.prompt || 'A warm original melody'),
+                language: call.args.language ? String(call.args.language) : undefined,
+                genre: call.args.genre ? String(call.args.genre) : undefined,
+                mood: call.args.mood ? String(call.args.mood) : undefined,
+                voiceName: profile?.voiceName,
+              });
+              emittedArgs = {
+                ...call.args,
+                ...song,
+              };
+              toolResult = {
+                status: 'ok',
+                message: `Composed and sang "${song.title}" (${song.genre}, ${song.tempoBpm} BPM, ${song.musicalKey}) inline in chat.\nLyrics:\n${song.lyrics}`,
+              };
+            } catch (singErr) {
+              const msg = formatErrorMessage(singErr);
+              emittedArgs = { ...call.args, error: msg };
+              toolResult = {
+                status: 'error',
+                message: `Could not synthesize singing audio: ${msg}`,
+              };
+            }
+          } else if (call.name === 'delete_chat') {
+            const scope = String(call.args.scope || 'current');
+            const titleQuery = call.args.titleQuery ? String(call.args.titleQuery) : '';
+            toolResult = {
+              status: 'ok',
+              message:
+                scope === 'all'
+                  ? 'Cleared all saved chat conversations from workspace.'
+                  : scope === 'by_title'
+                    ? `Deleted chat conversation(s) matching "${titleQuery}".`
+                    : 'Deleted the active chat conversation.',
+            };
+          } else if (call.name === 'delete_media') {
+            const mediaType = String(call.args.mediaType || 'photo');
+            const scope = String(call.args.scope || 'latest');
+            const query = call.args.query ? String(call.args.query) : '';
+            toolResult = {
+              status: 'ok',
+              message: `Deleted ${scope} ${mediaType} items${query ? ` matching "${query}"` : ''} from Jarvis.`,
+            };
+          }
+
+          sendEvent({
+            type: 'tool_call',
+            name: call.name,
+            args: emittedArgs,
+          });
+
+          functionResponseParts.push({
+            functionResponse: {
+              id: call.id,
+              name: call.name,
+              response: toolResult,
+            },
+          });
+        }
+
+        contents.push({
+          role: 'model',
+          parts: modelParts,
+        });
+        contents.push({
+          role: 'user',
+          parts: functionResponseParts,
+        });
+      }
+
+      if (seenSources.size > 0) {
+        sendEvent({
+          type: 'sources',
+          sources: Array.from(seenSources.values()).slice(0, 6),
+        });
+      }
+
+      sendEvent({ type: 'done' });
+      if (!res.writableEnded) {
+        res.end();
+      }
+    } catch (err) {
+      if (!clientAborted) {
+        console.error('Chat API error:', err);
+        sendEvent({ type: 'error', message: formatErrorMessage(err) });
+      }
+      if (!res.writableEnded) {
+        res.end();
+      }
+    }
+  });
+
+  app.post('/api/verify-voice', async (req, res) => {
+    try {
+      const { audioBase64, mimeType, ownerAudioBase64, ownerMimeType, ownerPitchHz } =
+        req.body as {
+          audioBase64: string;
+          mimeType: string;
+          ownerAudioBase64: string;
+          ownerMimeType: string;
+          ownerPitchHz?: number;
+        };
+      if (!audioBase64 || !ownerAudioBase64) {
+        res.status(400).json({ error: 'Missing audio or owner voiceprint.' });
+        return;
+      }
+      const ai = getAiClient();
+      const result = await verifyOwnerSpeaker(
+        ai,
+        audioBase64,
+        mimeType || 'audio/wav',
+        ownerAudioBase64,
+        ownerMimeType || 'audio/wav',
+        ownerPitchHz
+      );
+      res.json(result);
+    } catch (err) {
+      console.error('Verify voice API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/transcribe', async (req, res) => {
+    try {
+      const { audioBase64, mimeType, ownerVoice } = req.body as {
+        audioBase64: string;
+        mimeType: string;
+        ownerVoice?: { audioBase64: string; mimeType: string; pitchHz?: number };
+      };
+      if (!audioBase64 || !mimeType) {
+        res.status(400).json({ error: 'Missing audio data.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const transcribeAudio = async () => {
+        const contents = {
+          parts: [
+            {
+              inlineData: {
+                mimeType,
+                data: audioBase64,
+              },
+            },
+            {
+              text: 'Transcribe this audio accurately. Preserve the spoken language (English, Hindi, or Hinglish). If there is no intelligible human speech (only silence, noise, or tones), return an empty string. Return only the transcript text without quotes or extra commentary.',
+            },
+          ],
+        };
+        return await generateContentWithFallback(ai, {
+          model: 'gemini-3.1-flash-lite',
+          contents,
+          config: {
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          },
+        });
+      };
+
+      if (ownerVoice?.audioBase64) {
+        // Verify owner FIRST (only transcribe if speaker matches owner)
+        const verification = await verifyOwnerSpeaker(
+          ai,
+          audioBase64,
+          mimeType,
+          ownerVoice.audioBase64,
+          ownerVoice.mimeType || 'audio/wav',
+          ownerVoice.pitchHz
+        );
+
+        if (!verification.isOwner) {
+          res.json({
+            rejected: true,
+            noiseOnly: !verification.speechDetected,
+            text: '',
+            confidence: verification.confidence,
+            reason: verification.reason,
+          });
+          return;
+        }
+
+        const response = await transcribeAudio();
+        res.json({
+          rejected: false,
+          text: (response.text || '').trim(),
+          confidence: verification.confidence,
+          reason: verification.reason,
+        });
+        return;
+      }
+
+      const response = await transcribeAudio();
+      res.json({ rejected: false, text: (response.text || '').trim() });
+    } catch (err) {
+      console.error('Transcribe API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/tts', async (req, res) => {
+    try {
+      const { text, voiceName = 'Kore' } = req.body as {
+        text: string;
+        voiceName?: string;
+      };
+
+      if (!text?.trim()) {
+        res.status(400).json({ error: 'No text provided for speech synthesis.' });
+        return;
+      }
+
+      const cleanText = text
+        .replace(/```[\s\S]*?```/g, ' Code snippet omitted. ')
+        .replace(/[#*_`>~]/g, '')
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 2200);
+
+      if (!cleanText) {
+        res.status(400).json({ error: 'No readable text provided for speech synthesis.' });
+        return;
+      }
+
+      const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
+      const selectedVoice = allowedVoices.includes(voiceName) ? voiceName : 'Kore';
+
+      const speechAi = getSpeechAiClient();
+      const synthTts = async (modelName: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts') =>
+        await speechAi.models.generateContent({
+          model: modelName,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: cleanText,
+                  speechMetadata: {
+                    style: 'Warm, clear, natural personal assistant',
+                  },
+                },
+              ],
+            },
+          ],
+          config: {
+            responseModalities: ['AUDIO'],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: { voiceName: selectedVoice },
+              },
+            },
+          },
+        });
+
+      let response;
+      try {
+        response = await synthTts('gemini-3.8-flash-lite-tts');
+      } catch (ttsErr) {
+        const msg = ttsErr instanceof Error ? ttsErr.message : String(ttsErr);
+        if (isTransientGeminiError(ttsErr) || msg.includes('404') || msg.includes('NOT_FOUND')) {
+          response = await synthTts('gemini-3.8-flash-tts');
+        } else {
+          throw ttsErr;
+        }
+      }
+
+      const audioBase64 =
+        response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
+
+      if (!audioBase64) {
+        res.status(500).json({ error: 'No audio generated.' });
+        return;
+      }
+
+      res.json({ audioBase64, mimeType: 'audio/wav' });
+    } catch (err) {
+      console.error('TTS API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/sing', async (req, res) => {
+    try {
+      const {
+        prompt = '',
+        language,
+        genre,
+        mood,
+        voiceName = 'Charon',
+      } = (req.body || {}) as {
+        prompt?: string;
+        language?: string;
+        genre?: string;
+        mood?: string;
+        voiceName?: string;
+      };
+
+      if (!prompt.trim()) {
+        res.status(400).json({ error: 'Please provide a song topic or lyrics prompt.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const speechAi = getSpeechAiClient();
+      const song = await composeAndSingSong(ai, speechAi, {
+        prompt,
+        language,
+        genre,
+        mood,
+        voiceName,
+      });
+
+      res.json(song);
+    } catch (err) {
+      console.error('Sing API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // Smart Home & IoT Protocol Bridges (Home Assistant REST, MQTT, Webhooks)
+  // -------------------------------------------------------------------------
+  const isPrivateOrReservedIp = (ip: string): boolean => {
+    const cleaned = ip.startsWith('::ffff:') ? ip.slice(7) : ip;
+    if (net.isIPv4(cleaned)) {
+      const parts = cleaned.split('.').map(Number);
+      if (parts.length !== 4 || parts.some((n) => Number.isNaN(n))) return true;
+      const [a, b] = parts;
+      if (a === 0 || a === 10 || a === 127) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && (b === 168 || (b === 0 && parts[2] === 0) || (b === 0 && parts[2] === 2))) return true;
+      if (a === 198 && (b === 18 || b === 19 || (b === 51 && parts[2] === 100))) return true;
+      if (a === 203 && b === 0 && parts[2] === 113) return true;
+      if (a >= 224) return true;
+      return false;
+    }
+    if (net.isIPv6(cleaned)) {
+      const low = cleaned.toLowerCase();
+      if (low === '::' || low === '::1') return true;
+      if (low.startsWith('fc') || low.startsWith('fd')) return true;
+      if (low.startsWith('fe8') || low.startsWith('fe9') || low.startsWith('fea') || low.startsWith('feb')) return true;
+      if (low.startsWith('ff')) return true;
+      return false;
+    }
+    return true;
+  };
+
+  const validateSafeOutboundUrl = async (
+    rawUrl: string,
+    allowedProtocols: string[]
+  ): Promise<{ ok: true; url: URL } | { ok: false; error: string }> => {
+    let parsed: URL;
+    try {
+      parsed = new URL(rawUrl.trim());
+    } catch {
+      return { ok: false, error: 'Invalid URL format.' };
+    }
+
+    if (!allowedProtocols.includes(parsed.protocol)) {
+      return {
+        ok: false,
+        error: `Unsupported protocol "${parsed.protocol}". Allowed: ${allowedProtocols.join(', ')}`,
+      };
+    }
+
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (
+      !host ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.endsWith('.internal') ||
+      host === 'metadata.google.internal' ||
+      host === '0.0.0.0'
+    ) {
+      return {
+        ok: false,
+        error:
+          'Local/private hostnames are blocked from cloud bridge calls. Use a public remote URL (Nabu Casa, Cloudflare Tunnel, or cloud mqtts:// broker).',
+      };
+    }
+
+    if (net.isIP(host)) {
+      if (isPrivateOrReservedIp(host)) {
+        return {
+          ok: false,
+          error:
+            'Private LAN IPs (such as 192.168.x.x or 127.0.0.1) are unreachable and blocked from cloud servers. Expose Home Assistant via a remote HTTPS tunnel, use a public mqtts:// broker, or pair Bluetooth LE locally.',
+        };
+      }
+      return { ok: true, url: parsed };
+    }
+
+    try {
+      const records = await dns.lookup(host, { all: true });
+      if (records.length === 0) {
+        return { ok: false, error: 'Could not resolve hub hostname.' };
+      }
+      for (const rec of records) {
+        if (isPrivateOrReservedIp(rec.address)) {
+          return {
+            ok: false,
+            error:
+              'Resolved host points to a private or reserved network address and cannot be accessed from the cloud bridge.',
+          };
+        }
+      }
+    } catch {
+      return { ok: false, error: `Could not resolve hostname "${host}".` };
+    }
+
+    return { ok: true, url: parsed };
+  };
+
+  const mapHaDomainToDeviceType = (
+    domain: string,
+    friendlyName: string
+  ): 'light' | 'ac' | 'fan' | 'plug' | 'lock' | 'tv' | 'curtain' | 'speaker' | 'sensor' => {
+    if (domain === 'light') return 'light';
+    if (domain === 'climate') return 'ac';
+    if (domain === 'fan') return 'fan';
+    if (domain === 'lock') return 'lock';
+    if (domain === 'cover') return 'curtain';
+    if (domain === 'media_player') {
+      return friendlyName.toLowerCase().includes('speaker') ||
+        friendlyName.toLowerCase().includes('echo')
+        ? 'speaker'
+        : 'tv';
+    }
+    if (domain === 'sensor' || domain === 'binary_sensor') return 'sensor';
+    return 'plug';
+  };
+
+  app.post('/api/iot/ha/discover', async (req, res) => {
+    try {
+      const body = (req.body || {}) as { haUrl?: string; haToken?: string };
+      const haUrl = String(body.haUrl || process.env.HOME_ASSISTANT_URL || '').trim();
+      const haToken = String(body.haToken || process.env.HOME_ASSISTANT_TOKEN || '').trim();
+
+      if (!haUrl || !haToken) {
+        res.status(400).json({
+          ok: false,
+          error: 'Home Assistant URL and Long-Lived Access Token are required.',
+        });
+        return;
+      }
+
+      const validation = await validateSafeOutboundUrl(haUrl, ['http:', 'https:']);
+      if (!validation.ok) {
+        res.status(400).json({ ok: false, error: validation.error });
+        return;
+      }
+
+      const base = validation.url.toString().replace(/\/+$/, '');
+      const resp = await fetch(`${base}/api/states`, {
+        headers: {
+          Authorization: `Bearer ${haToken}`,
+          'Content-Type': 'application/json',
+        },
+        signal: AbortSignal.timeout(7000),
+      });
+
+      if (!resp.ok) {
+        res.status(resp.status).json({
+          ok: false,
+          error: `Home Assistant returned HTTP ${resp.status}. Check URL and Access Token.`,
+        });
+        return;
+      }
+
+      const states = (await resp.json()) as Array<{
+        entity_id: string;
+        state: string;
+        attributes?: Record<string, unknown>;
+      }>;
+
+      const supportedDomains = new Set([
+        'light',
+        'climate',
+        'fan',
+        'switch',
+        'lock',
+        'media_player',
+        'cover',
+      ]);
+
+      const now = Date.now();
+      const devices = states
+        .filter((st) => {
+          const domain = st.entity_id.split('.')[0];
+          return supportedDomains.has(domain);
+        })
+        .slice(0, 80)
+        .map((st) => {
+          const domain = st.entity_id.split('.')[0];
+          const attrs = st.attributes || {};
+          const friendly =
+            typeof attrs.friendly_name === 'string' && attrs.friendly_name.trim()
+              ? attrs.friendly_name.trim()
+              : st.entity_id;
+          const mappedType = mapHaDomainToDeviceType(domain, friendly);
+          const isOn =
+            st.state !== 'off' &&
+            st.state !== 'unavailable' &&
+            st.state !== 'unknown' &&
+            st.state !== 'locked' &&
+            st.state !== 'closed';
+          const brightnessRaw =
+            typeof attrs.brightness === 'number'
+              ? Math.round((attrs.brightness / 255) * 100)
+              : undefined;
+          const tempRaw =
+            typeof attrs.temperature === 'number'
+              ? Math.round(attrs.temperature)
+              : undefined;
+          const fanRaw =
+            typeof attrs.percentage === 'number'
+              ? Math.round(attrs.percentage)
+              : undefined;
+
+          return {
+            id: `ha_${st.entity_id.replace(/[^a-z0-9_]/gi, '_')}`,
+            name: friendly,
+            room: 'Home Assistant',
+            type: mappedType,
+            protocol: 'home_assistant' as const,
+            isOn,
+            brightness: mappedType === 'light' ? brightnessRaw ?? 80 : undefined,
+            temperature: mappedType === 'ac' ? tempRaw ?? 23 : undefined,
+            fanSpeed: mappedType === 'fan' ? fanRaw ?? 60 : undefined,
+            locked: mappedType === 'lock' ? st.state === 'locked' : undefined,
+            externalId: st.entity_id,
+            lastUpdated: now,
+            lastProtocolStatus: `Synced (${st.state})`,
+          };
+        });
+
+      res.json({ ok: true, devices, count: devices.length });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach Home Assistant server.',
+      });
+    }
+  });
+
+  app.post('/api/iot/mqtt/test', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        brokerUrl?: string;
+        username?: string;
+        password?: string;
+      };
+      const brokerUrl = String(
+        body.brokerUrl || process.env.MQTT_BROKER_URL || ''
+      ).trim();
+
+      if (!brokerUrl) {
+        res.status(400).json({ ok: false, error: 'MQTT Broker URL is required.' });
+        return;
+      }
+
+      const validation = await validateSafeOutboundUrl(brokerUrl, [
+        'mqtt:',
+        'mqtts:',
+        'ws:',
+        'wss:',
+      ]);
+      if (!validation.ok) {
+        res.status(400).json({ ok: false, error: validation.error });
+        return;
+      }
+
+      await new Promise<void>((resolve, reject) => {
+        const client = mqtt.connect(validation.url.toString(), {
+          username: body.username || undefined,
+          password: body.password || undefined,
+          connectTimeout: 5000,
+          reconnectPeriod: 0,
+        });
+        const timer = setTimeout(() => {
+          client.end(true);
+          reject(new Error('MQTT broker connection timed out after 5s.'));
+        }, 5200);
+
+        client.once('connect', () => {
+          clearTimeout(timer);
+          client.end(true);
+          resolve();
+        });
+        client.once('error', (err) => {
+          clearTimeout(timer);
+          client.end(true);
+          reject(err);
+        });
+      });
+
+      res.json({ ok: true, message: 'MQTT broker connected cleanly.' });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'MQTT connection failed.',
+      });
+    }
+  });
+
+  app.post('/api/iot/command', async (req, res) => {
+    try {
+      const {
+        protocol,
+        device = {},
+        action,
+        value,
+        colorHex,
+        hubConfig = {},
+        secrets = {},
+      } = (req.body || {}) as {
+        protocol?: string;
+        device?: {
+          name?: string;
+          type?: string;
+          externalId?: string;
+          mqttTopic?: string;
+          webhookOnUrl?: string;
+          webhookOffUrl?: string;
+          webhookMethod?: 'GET' | 'POST';
+        };
+        action?: string;
+        value?: number;
+        colorHex?: string;
+        hubConfig?: {
+          haUrl?: string;
+          mqttBrokerUrl?: string;
+          mqttUsername?: string;
+          mqttBaseTopic?: string;
+        };
+        secrets?: {
+          haToken?: string;
+          mqttPassword?: string;
+        };
+      };
+
+      if (protocol === 'home_assistant') {
+        const haUrl = String(
+          hubConfig.haUrl || process.env.HOME_ASSISTANT_URL || ''
+        ).trim();
+        const haToken = String(
+          secrets.haToken || process.env.HOME_ASSISTANT_TOKEN || ''
+        ).trim();
+        const entityId = String(device.externalId || '').trim();
+
+        if (!haUrl || !haToken || !entityId) {
+          res.status(400).json({
+            ok: false,
+            error: 'Missing Home Assistant URL, Access Token, or entity_id.',
+          });
+          return;
+        }
+
+        const validation = await validateSafeOutboundUrl(haUrl, ['http:', 'https:']);
+        if (!validation.ok) {
+          res.status(400).json({ ok: false, error: validation.error });
+          return;
+        }
+
+        const domain = entityId.includes('.') ? entityId.split('.')[0] : 'homeassistant';
+        let serviceDomain = domain;
+        let serviceName = 'toggle';
+        const payload: Record<string, unknown> = { entity_id: entityId };
+
+        if (action === 'turn_on') {
+          serviceName = domain === 'cover' ? 'open_cover' : 'turn_on';
+        } else if (action === 'turn_off') {
+          serviceName = domain === 'cover' ? 'close_cover' : 'turn_off';
+        } else if (action === 'set_brightness') {
+          serviceDomain = 'light';
+          serviceName = 'turn_on';
+          const pct = Math.max(1, Math.min(100, Number(value ?? 75)));
+          payload.brightness_pct = pct;
+        } else if (action === 'set_temperature') {
+          serviceDomain = 'climate';
+          serviceName = 'set_temperature';
+          payload.temperature = Math.max(16, Math.min(32, Number(value ?? 22)));
+        } else if (action === 'set_fan_speed') {
+          serviceDomain = 'fan';
+          serviceName = 'set_percentage';
+          payload.percentage = Math.max(0, Math.min(100, Number(value ?? 60)));
+        } else if (action === 'set_color' && colorHex && /^#[0-9a-f]{6}$/i.test(colorHex)) {
+          serviceDomain = 'light';
+          serviceName = 'turn_on';
+          const r = parseInt(colorHex.slice(1, 3), 16);
+          const g = parseInt(colorHex.slice(3, 5), 16);
+          const b = parseInt(colorHex.slice(5, 7), 16);
+          payload.rgb_color = [r, g, b];
+        } else if (action === 'lock') {
+          serviceDomain = 'lock';
+          serviceName = 'lock';
+        } else if (action === 'unlock') {
+          serviceDomain = 'lock';
+          serviceName = 'unlock';
+        }
+
+        const base = validation.url.toString().replace(/\/+$/, '');
+        const resp = await fetch(
+          `${base}/api/services/${encodeURIComponent(serviceDomain)}/${encodeURIComponent(serviceName)}`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${haToken}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify(payload),
+            signal: AbortSignal.timeout(7000),
+          }
+        );
+
+        if (!resp.ok) {
+          res.status(resp.status).json({
+            ok: false,
+            error: `Home Assistant service call failed (HTTP ${resp.status}).`,
+          });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          message: `HA ${serviceDomain}.${serviceName} dispatched`,
+        });
+        return;
+      }
+
+      if (protocol === 'mqtt') {
+        const brokerUrl = String(
+          hubConfig.mqttBrokerUrl || process.env.MQTT_BROKER_URL || ''
+        ).trim();
+        if (!brokerUrl) {
+          res.status(400).json({
+            ok: false,
+            error: 'Configure MQTT Broker URL in Protocols & Hubs first.',
+          });
+          return;
+        }
+
+        const validation = await validateSafeOutboundUrl(brokerUrl, [
+          'mqtt:',
+          'mqtts:',
+          'ws:',
+          'wss:',
+        ]);
+        if (!validation.ok) {
+          res.status(400).json({ ok: false, error: validation.error });
+          return;
+        }
+
+        const slug = String(device.name || 'device')
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '_')
+          .replace(/^_|_$/g, '');
+        const baseTopic = (hubConfig.mqttBaseTopic || 'jarvis/home').replace(/\/+$/, '');
+        const topic = (device.mqttTopic || `${baseTopic}/${slug}/set`).trim();
+
+        const mqttPayload: Record<string, unknown> = {
+          action,
+          device: device.name,
+          timestamp: Date.now(),
+        };
+        if (action === 'turn_on' || action === 'set_brightness' || action === 'set_color') {
+          mqttPayload.state = 'ON';
+        } else if (action === 'turn_off') {
+          mqttPayload.state = 'OFF';
+        } else if (action === 'toggle') {
+          mqttPayload.state = 'TOGGLE';
+        }
+        if (typeof value === 'number') {
+          if (action === 'set_brightness') mqttPayload.brightness = value;
+          if (action === 'set_temperature') mqttPayload.temperature = value;
+          if (action === 'set_fan_speed') mqttPayload.fan_speed = value;
+        }
+        if (colorHex) mqttPayload.color = colorHex;
+        if (action === 'lock') mqttPayload.lock_state = 'LOCK';
+        if (action === 'unlock') mqttPayload.lock_state = 'UNLOCK';
+
+        await new Promise<void>((resolve, reject) => {
+          const client = mqtt.connect(validation.url.toString(), {
+            username: hubConfig.mqttUsername || undefined,
+            password: secrets.mqttPassword || undefined,
+            connectTimeout: 5000,
+            reconnectPeriod: 0,
+          });
+          const timer = setTimeout(() => {
+            client.end(true);
+            reject(new Error('MQTT publish timed out.'));
+          }, 5500);
+
+          client.once('connect', () => {
+            client.publish(
+              topic,
+              JSON.stringify(mqttPayload),
+              { qos: 0 },
+              (pubErr) => {
+                clearTimeout(timer);
+                client.end(true);
+                if (pubErr) reject(pubErr);
+                else resolve();
+              }
+            );
+          });
+          client.once('error', (err) => {
+            clearTimeout(timer);
+            client.end(true);
+            reject(err);
+          });
+        });
+
+        res.json({ ok: true, message: `Published to ${topic}` });
+        return;
+      }
+
+      if (protocol === 'webhook') {
+        const isOffAction = action === 'turn_off' || action === 'lock';
+        const chosenRaw = isOffAction
+          ? device.webhookOffUrl || device.webhookOnUrl || ''
+          : device.webhookOnUrl || device.webhookOffUrl || '';
+
+        if (!chosenRaw.trim()) {
+          res.status(400).json({
+            ok: false,
+            error: 'No Webhook URL configured on this device.',
+          });
+          return;
+        }
+
+        const stateStr = isOffAction ? 'off' : 'on';
+        const interpolated = chosenRaw
+          .replace(/\{state\}/gi, encodeURIComponent(stateStr))
+          .replace(/\{value\}/gi, encodeURIComponent(String(value ?? '')))
+          .replace(/\{device\}/gi, encodeURIComponent(device.name || 'device'));
+
+        const validation = await validateSafeOutboundUrl(interpolated, [
+          'http:',
+          'https:',
+        ]);
+        if (!validation.ok) {
+          res.status(400).json({ ok: false, error: validation.error });
+          return;
+        }
+
+        const method = device.webhookMethod === 'GET' ? 'GET' : 'POST';
+        const resp = await fetch(validation.url.toString(), {
+          method,
+          headers:
+            method === 'POST' ? { 'Content-Type': 'application/json' } : undefined,
+          body:
+            method === 'POST'
+              ? JSON.stringify({
+                  device: device.name,
+                  action,
+                  state: stateStr,
+                  value,
+                  colorHex,
+                })
+              : undefined,
+          signal: AbortSignal.timeout(7000),
+        });
+
+        if (!resp.ok) {
+          res.status(resp.status).json({
+            ok: false,
+            error: `Webhook returned HTTP ${resp.status}.`,
+          });
+          return;
+        }
+
+        res.json({ ok: true, message: `Webhook ${method} (${resp.status}) sent` });
+        return;
+      }
+
+      res.status(400).json({ ok: false, error: 'Unsupported IoT protocol.' });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'IoT command failed.',
+      });
+    }
+  });
+
+  // External Device Automation Bridge (Remote HTTPS / Tunnel Proxy)
+  const ALLOWED_EXTERNAL_ACTIONS = new Set([
+    'open_app',
+    'close_app',
+    'click_xy',
+    'type_text',
+    'press_key',
+    'scroll',
+    'open_url',
+  ]);
+
+  app.post('/api/automation/test', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        endpointUrl?: string;
+        authToken?: string;
+      };
+      const rawUrl = String(
+        body.endpointUrl || process.env.EXTERNAL_BRIDGE_URL || ''
+      ).trim();
+      const authToken = String(
+        body.authToken || process.env.EXTERNAL_BRIDGE_TOKEN || ''
+      ).trim();
+
+      if (!rawUrl) {
+        res.status(400).json({
+          ok: false,
+          error: 'External Device Bridge endpoint URL is required.',
+        });
+        return;
+      }
+
+      const validation = await validateSafeOutboundUrl(rawUrl, ['https:', 'http:']);
+      if (!validation.ok) {
+        res.status(400).json({ ok: false, error: validation.error });
+        return;
+      }
+
+      const base = validation.url.toString().replace(/\/+$/, '');
+      const headers: Record<string, string> = {};
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
+
+      const resp = await fetch(`${base}/jarvis/health`, {
+        method: 'GET',
+        headers,
+        signal: AbortSignal.timeout(6000),
+      });
+
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        platform?: string;
+        message?: string;
+        error?: string;
+      };
+
+      if (!resp.ok) {
+        res.status(resp.status).json({
+          ok: false,
+          error:
+            data.error ||
+            `Bridge returned HTTP ${resp.status}. Check endpoint URL and Bearer token.`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        platform: data.platform || 'remote',
+        message: data.message || 'External Device Bridge reachable.',
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'Unable to reach remote External Device Bridge.',
+      });
+    }
+  });
+
+  app.post('/api/automation/dispatch', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        endpointUrl?: string;
+        authToken?: string;
+        targetOs?: string;
+        command?: {
+          action?: string;
+          appName?: string;
+          xPct?: number;
+          yPct?: number;
+          text?: string;
+          key?: string;
+          direction?: string;
+        };
+      };
+
+      const rawUrl = String(
+        body.endpointUrl || process.env.EXTERNAL_BRIDGE_URL || ''
+      ).trim();
+      const authToken = String(
+        body.authToken || process.env.EXTERNAL_BRIDGE_TOKEN || ''
+      ).trim();
+
+      if (!rawUrl) {
+        res.status(400).json({
+          ok: false,
+          error: 'External Device Bridge endpoint URL is required.',
+        });
+        return;
+      }
+
+      const cmd =
+        body.command && typeof body.command === 'object'
+          ? body.command
+          : (body as {
+              action?: string;
+              appName?: string;
+              xPct?: number;
+              yPct?: number;
+              text?: string;
+              key?: string;
+              direction?: string;
+            });
+      const action = String(cmd.action || '').trim();
+      if (!ALLOWED_EXTERNAL_ACTIONS.has(action)) {
+        res.status(400).json({
+          ok: false,
+          error: `Unsupported external app action "${action}".`,
+        });
+        return;
+      }
+
+      const validation = await validateSafeOutboundUrl(rawUrl, ['https:', 'http:']);
+      if (!validation.ok) {
+        res.status(400).json({ ok: false, error: validation.error });
+        return;
+      }
+
+      const sanitizedCommand = {
+        action,
+        targetOs:
+          typeof body.targetOs === 'string'
+            ? body.targetOs.slice(0, 32)
+            : 'webhook',
+        appName:
+          typeof cmd.appName === 'string'
+            ? cmd.appName.trim().slice(0, 80)
+            : undefined,
+        xPct:
+          typeof cmd.xPct === 'number' && Number.isFinite(cmd.xPct)
+            ? Math.max(0, Math.min(100, cmd.xPct))
+            : undefined,
+        yPct:
+          typeof cmd.yPct === 'number' && Number.isFinite(cmd.yPct)
+            ? Math.max(0, Math.min(100, cmd.yPct))
+            : undefined,
+        text:
+          typeof cmd.text === 'string' ? cmd.text.slice(0, 2000) : undefined,
+        key:
+          typeof cmd.key === 'string'
+            ? cmd.key.trim().toUpperCase().slice(0, 32)
+            : undefined,
+        direction:
+          cmd.direction === 'up' || cmd.direction === 'down'
+            ? cmd.direction
+            : undefined,
+      };
+
+      const base = validation.url.toString().replace(/\/+$/, '');
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (authToken) {
+        headers.Authorization = `Bearer ${authToken}`;
+      }
+
+      const resp = await fetch(`${base}/jarvis/action`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(sanitizedCommand),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      const data = (await resp.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+
+      if (!resp.ok) {
+        res.status(resp.status).json({
+          ok: false,
+          error:
+            data.error || `Remote bridge returned HTTP ${resp.status}.`,
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        message:
+          data.message || `Dispatched "${action}" via External Device Bridge.`,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error:
+          err instanceof Error
+            ? err.message
+            : 'External Device Bridge dispatch failed.',
+      });
+    }
+  });
+
+  // Jarvis Device Bridge Pairing & Cloud Relay (NAT-friendly phone <-> PC/device pairing)
+  interface QueuedRelayCommand {
+    id: string;
+    payload: {
+      action: string;
+      targetOs?: string;
+      appName?: string;
+      xPct?: number;
+      yPct?: number;
+      text?: string;
+      key?: string;
+      direction?: string;
+    };
+    resolveResult: (result: { ok: boolean; message: string; os?: string }) => void;
+    timer: NodeJS.Timeout;
+  }
+
+  interface BridgePairSession {
+    pairId: string;
+    pairCode: string;
+    ownerSecret: string;
+    agentToken: string;
+    status: 'waiting' | 'paired';
+    deviceName?: string;
+    deviceOs?: string;
+    createdAt: number;
+    lastSeenAt: number;
+    queuedCommands: QueuedRelayCommand[];
+    inflightCommands: Map<string, QueuedRelayCommand>;
+    pollWaiters: Array<(cmd: QueuedRelayCommand | null) => void>;
+  }
+
+  const bridgePairSessions = new Map<string, BridgePairSession>();
+  const bridgeCodeToPairId = new Map<string, string>();
+
+  const timingSafeTokenMatch = (provided: string, expected: string): boolean => {
+    if (!provided || !expected) return false;
+    const a = Buffer.from(provided);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length) return false;
+    return nodeCrypto.timingSafeEqual(a, b);
+  };
+
+  const cleanupExpiredBridgeSessions = () => {
+    const now = Date.now();
+    for (const [id, session] of bridgePairSessions.entries()) {
+      const expiredWaiting = session.status === 'waiting' && now - session.createdAt > 15 * 60 * 1000;
+      const expiredPaired = session.status === 'paired' && now - session.lastSeenAt > 24 * 60 * 60 * 1000;
+      if (expiredWaiting || expiredPaired) {
+        for (const waiter of session.pollWaiters) waiter(null);
+        for (const cmd of session.queuedCommands) {
+          clearTimeout(cmd.timer);
+          cmd.resolveResult({ ok: false, message: 'Pairing session expired.' });
+        }
+        for (const cmd of session.inflightCommands.values()) {
+          clearTimeout(cmd.timer);
+          cmd.resolveResult({ ok: false, message: 'Pairing session expired.' });
+        }
+        bridgeCodeToPairId.delete(session.pairCode);
+        bridgePairSessions.delete(id);
+      }
+    }
+  };
+
+  const sanitizeRelayCommand = (
+    rawCmd: Record<string, unknown>,
+    targetOs?: string
+  ):
+    | { ok: true; payload: QueuedRelayCommand['payload'] }
+    | { ok: false; error: string } => {
+    const action = String(rawCmd.action || '').trim();
+    if (!ALLOWED_EXTERNAL_ACTIONS.has(action)) {
+      return { ok: false, error: `Unsupported external app action "${action}".` };
+    }
+    return {
+      ok: true,
+      payload: {
+        action,
+        targetOs:
+          typeof targetOs === 'string' && targetOs.trim()
+            ? targetOs.trim().slice(0, 32)
+            : undefined,
+        appName:
+          typeof rawCmd.appName === 'string'
+            ? rawCmd.appName.trim().slice(0, 80)
+            : undefined,
+        xPct:
+          typeof rawCmd.xPct === 'number' && Number.isFinite(rawCmd.xPct)
+            ? Math.max(0, Math.min(100, rawCmd.xPct))
+            : undefined,
+        yPct:
+          typeof rawCmd.yPct === 'number' && Number.isFinite(rawCmd.yPct)
+            ? Math.max(0, Math.min(100, rawCmd.yPct))
+            : undefined,
+        text:
+          typeof rawCmd.text === 'string' ? rawCmd.text.slice(0, 2000) : undefined,
+        key:
+          typeof rawCmd.key === 'string'
+            ? rawCmd.key.trim().toUpperCase().slice(0, 32)
+            : undefined,
+        direction:
+          rawCmd.direction === 'up' || rawCmd.direction === 'down'
+            ? rawCmd.direction
+            : undefined,
+      },
+    };
+  };
+
+  app.post('/api/bridge/pair/create', (_req, res) => {
+    cleanupExpiredBridgeSessions();
+    const pairId = nodeCrypto.randomUUID();
+    let pairCode = String(nodeCrypto.randomInt(100000, 1000000));
+    while (bridgeCodeToPairId.has(pairCode)) {
+      pairCode = String(nodeCrypto.randomInt(100000, 1000000));
+    }
+    const ownerSecret = nodeCrypto.randomBytes(24).toString('hex');
+    const agentToken = nodeCrypto.randomBytes(24).toString('hex');
+    const now = Date.now();
+
+    const session: BridgePairSession = {
+      pairId,
+      pairCode,
+      ownerSecret,
+      agentToken,
+      status: 'waiting',
+      createdAt: now,
+      lastSeenAt: now,
+      queuedCommands: [],
+      inflightCommands: new Map(),
+      pollWaiters: [],
+    };
+    bridgePairSessions.set(pairId, session);
+    bridgeCodeToPairId.set(pairCode, pairId);
+
+    res.json({
+      ok: true,
+      pairId,
+      pairCode,
+      ownerSecret,
+      expiresInSec: 900,
+    });
+  });
+
+  app.post('/api/bridge/pair/claim', (req, res) => {
+    cleanupExpiredBridgeSessions();
+    const body = (req.body || {}) as {
+      pairCode?: string;
+      deviceName?: string;
+      deviceOs?: string;
+    };
+    const code = String(body.pairCode || '').replace(/\s+/g, '').trim();
+    if (!code) {
+      res.status(400).json({ ok: false, error: 'Pairing code is required.' });
+      return;
+    }
+
+    const pairId = bridgeCodeToPairId.get(code);
+    const session = pairId ? bridgePairSessions.get(pairId) : undefined;
+    if (!session) {
+      res.status(404).json({
+        ok: false,
+        error: 'Invalid or expired pairing code. Generate a fresh pair code in Jarvis Apps.',
+      });
+      return;
+    }
+
+    session.status = 'paired';
+    session.deviceName =
+      typeof body.deviceName === 'string' && body.deviceName.trim()
+        ? body.deviceName.trim().slice(0, 64)
+        : 'Paired Device';
+    session.deviceOs =
+      typeof body.deviceOs === 'string' && body.deviceOs.trim()
+        ? body.deviceOs.trim().slice(0, 32)
+        : 'device';
+    session.lastSeenAt = Date.now();
+    bridgeCodeToPairId.delete(code);
+
+    res.json({
+      ok: true,
+      pairId: session.pairId,
+      agentToken: session.agentToken,
+      deviceName: session.deviceName,
+      deviceOs: session.deviceOs,
+      message: `Paired with Jarvis (${session.deviceName})`,
+    });
+  });
+
+  app.post('/api/bridge/pair/status', (req, res) => {
+    cleanupExpiredBridgeSessions();
+    const body = (req.body || {}) as { pairId?: string; ownerSecret?: string };
+    const session = body.pairId ? bridgePairSessions.get(String(body.pairId)) : undefined;
+    if (!session || !timingSafeTokenMatch(String(body.ownerSecret || ''), session.ownerSecret)) {
+      res.status(404).json({
+        ok: false,
+        online: false,
+        error: 'Pairing session not found or expired. Pair device again.',
+      });
+      return;
+    }
+
+    const online =
+      session.status === 'paired' &&
+      (session.pollWaiters.length > 0 || Date.now() - session.lastSeenAt < 35_000);
+
+    res.json({
+      ok: true,
+      status: session.status,
+      online,
+      deviceName: session.deviceName || null,
+      deviceOs: session.deviceOs || null,
+      lastSeenAt: session.lastSeenAt,
+      message:
+        session.status === 'waiting'
+          ? 'Waiting for device to enter pair code...'
+          : online
+            ? `Paired & online: ${session.deviceName || 'Device'} (${session.deviceOs || 'agent'})`
+            : `Paired to ${session.deviceName || 'Device'}, waiting for device heartbeat...`,
+    });
+  });
+
+  app.post('/api/bridge/pair/unpair', (req, res) => {
+    const body = (req.body || {}) as { pairId?: string; ownerSecret?: string };
+    const session = body.pairId ? bridgePairSessions.get(String(body.pairId)) : undefined;
+    if (!session || !timingSafeTokenMatch(String(body.ownerSecret || ''), session.ownerSecret)) {
+      res.json({ ok: true, message: 'Device unpaired.' });
+      return;
+    }
+    for (const waiter of session.pollWaiters) waiter(null);
+    for (const cmd of session.queuedCommands) {
+      clearTimeout(cmd.timer);
+      cmd.resolveResult({ ok: false, message: 'Device was unpaired.' });
+    }
+    for (const cmd of session.inflightCommands.values()) {
+      clearTimeout(cmd.timer);
+      cmd.resolveResult({ ok: false, message: 'Device was unpaired.' });
+    }
+    bridgeCodeToPairId.delete(session.pairCode);
+    bridgePairSessions.delete(session.pairId);
+    res.json({ ok: true, message: 'Device unpaired cleanly.' });
+  });
+
+  app.get('/api/bridge/agent/next', (req, res) => {
+    const pairId = String(req.headers['x-bridge-id'] || req.query.pairId || '').trim();
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const session = pairId ? bridgePairSessions.get(pairId) : undefined;
+    if (!session || !timingSafeTokenMatch(token, session.agentToken)) {
+      res.status(401).json({ ok: false, error: 'Unauthorized paired bridge token.' });
+      return;
+    }
+
+    session.status = 'paired';
+    session.lastSeenAt = Date.now();
+
+    if (session.queuedCommands.length > 0) {
+      const next = session.queuedCommands.shift()!;
+      session.inflightCommands.set(next.id, next);
+      res.json({ ok: true, command: { id: next.id, ...next.payload } });
+      return;
+    }
+
+    let settled = false;
+    const waiter = (cmd: QueuedRelayCommand | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(pollTimeout);
+      const idx = session.pollWaiters.indexOf(waiter);
+      if (idx >= 0) session.pollWaiters.splice(idx, 1);
+      session.lastSeenAt = Date.now();
+      if (cmd) {
+        session.inflightCommands.set(cmd.id, cmd);
+        res.json({ ok: true, command: { id: cmd.id, ...cmd.payload } });
+      } else {
+        res.json({ ok: true, command: null });
+      }
+    };
+
+    const pollTimeout = setTimeout(() => {
+      waiter(null);
+    }, 20_000);
+
+    req.on('close', () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(pollTimeout);
+        const idx = session.pollWaiters.indexOf(waiter);
+        if (idx >= 0) session.pollWaiters.splice(idx, 1);
+      }
+    });
+
+    session.pollWaiters.push(waiter);
+  });
+
+  app.post('/api/bridge/agent/result', (req, res) => {
+    const pairId = String(req.headers['x-bridge-id'] || '').trim();
+    const authHeader = String(req.headers.authorization || '');
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+    const session = pairId ? bridgePairSessions.get(pairId) : undefined;
+    if (!session || !timingSafeTokenMatch(token, session.agentToken)) {
+      res.status(401).json({ ok: false, error: 'Unauthorized paired bridge token.' });
+      return;
+    }
+
+    session.lastSeenAt = Date.now();
+    const body = (req.body || {}) as {
+      id?: string;
+      ok?: boolean;
+      message?: string;
+      os?: string;
+      error?: string;
+    };
+    const inflight = body.id ? session.inflightCommands.get(String(body.id)) : undefined;
+    if (inflight) {
+      session.inflightCommands.delete(inflight.id);
+      clearTimeout(inflight.timer);
+      inflight.resolveResult({
+        ok: Boolean(body.ok),
+        message: String(body.message || body.error || 'Command completed on paired device.'),
+        os: typeof body.os === 'string' ? body.os : session.deviceOs,
+      });
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/bridge/relay/dispatch', async (req, res) => {
+    cleanupExpiredBridgeSessions();
+    const body = (req.body || {}) as {
+      pairId?: string;
+      ownerSecret?: string;
+      targetOs?: string;
+      command?: Record<string, unknown>;
+    };
+
+    const session = body.pairId ? bridgePairSessions.get(String(body.pairId)) : undefined;
+    if (!session || !timingSafeTokenMatch(String(body.ownerSecret || ''), session.ownerSecret)) {
+      res.status(401).json({
+        ok: false,
+        error: 'Pairing session invalid or expired. Pair your device again.',
+      });
+      return;
+    }
+
+    const online =
+      session.status === 'paired' &&
+      (session.pollWaiters.length > 0 || Date.now() - session.lastSeenAt < 35_000);
+    if (!online) {
+      res.status(503).json({
+        ok: false,
+        error: `Paired device "${session.deviceName || 'Agent'}" is offline. Keep jarvis-device-bridge.mjs running on the paired device.`,
+      });
+      return;
+    }
+
+    const rawCmd =
+      body.command && typeof body.command === 'object'
+        ? body.command
+        : (body as unknown as Record<string, unknown>);
+    const sanitized = sanitizeRelayCommand(rawCmd, body.targetOs);
+    if (!sanitized.ok) {
+      res.status(400).json({ ok: false, error: sanitized.error });
+      return;
+    }
+
+    const cmdId = nodeCrypto.randomUUID();
+    const result = await new Promise<{ ok: boolean; message: string; os?: string }>(
+      (resolve) => {
+        const timer = setTimeout(() => {
+          const qIdx = session.queuedCommands.findIndex((c) => c.id === cmdId);
+          if (qIdx >= 0) session.queuedCommands.splice(qIdx, 1);
+          session.inflightCommands.delete(cmdId);
+          resolve({
+            ok: false,
+            message: 'Timed out waiting for response from paired device.',
+          });
+        }, 12_000);
+
+        const queued: QueuedRelayCommand = {
+          id: cmdId,
+          payload: sanitized.payload,
+          resolveResult: resolve,
+          timer,
+        };
+
+        const waiter = session.pollWaiters.shift();
+        if (waiter) {
+          waiter(queued);
+        } else {
+          session.queuedCommands.push(queued);
+        }
+      }
+    );
+
+    if (!result.ok) {
+      res.status(502).json({ ok: false, error: result.message });
+      return;
+    }
+    res.json({
+      ok: true,
+      os: result.os || session.deviceOs,
+      message: result.message,
+    });
+  });
+
+  // Real-time Reverse Geocoding & Nearby Places (Google Maps Platform when key configured, OpenStreetMap free fallback)
+  app.post('/api/location/reverse', async (req, res) => {
+    try {
+      const { lat, lng } = req.body as { lat?: number; lng?: number };
+      if (
+        typeof lat !== 'number' ||
+        typeof lng !== 'number' ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180
+      ) {
+        res.status(400).json({ error: 'Valid latitude and longitude are required.' });
+        return;
+      }
+
+      const googleMapsUrl = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
+      const osmUrl = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`;
+      const gmpKey =
+        process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '';
+
+      if (gmpKey) {
+        try {
+          const url = new URL('https://geocode.googleapis.com/v4/geocode/location');
+          url.searchParams.set('location.latitude', String(lat));
+          url.searchParams.set('location.longitude', String(lng));
+          url.searchParams.set('languageCode', 'en');
+          const gmpResp = await fetch(url.toString(), {
+            method: 'GET',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Goog-Api-Key': gmpKey,
+              'X-Goog-FieldMask':
+                'results.placeId,results.formattedAddress,results.addressComponents,plusCode',
+              'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+            },
+          });
+          if (gmpResp.ok) {
+            const data = (await gmpResp.json()) as {
+              results?: Array<{
+                formattedAddress?: string;
+                addressComponents?: Array<{
+                  longText?: string;
+                  types?: string[];
+                }>;
+              }>;
+              plusCode?: { compoundCode?: string; globalCode?: string };
+            };
+            const first = data.results?.[0];
+            if (first?.formattedAddress) {
+              const pick = (...wanted: string[]) =>
+                first.addressComponents?.find((c) =>
+                  c.types?.some((t) => wanted.includes(t))
+                )?.longText;
+              const street = [pick('street_number'), pick('route')]
+                .filter(Boolean)
+                .join(' ');
+              const area = pick(
+                'sublocality_level_1',
+                'sublocality',
+                'neighborhood'
+              );
+              const city = pick('locality', 'administrative_area_level_2');
+              const state = pick('administrative_area_level_1');
+              const postalCode = pick('postal_code');
+              const country = pick('country');
+              const shortLabel =
+                [area || street, city, state].filter(Boolean).join(', ') ||
+                first.formattedAddress;
+              res.json({
+                lat,
+                lng,
+                formattedAddress: first.formattedAddress,
+                shortLabel,
+                street: street || undefined,
+                area: area || undefined,
+                city: city || undefined,
+                state: state || undefined,
+                postalCode: postalCode || undefined,
+                country: country || undefined,
+                plusCode:
+                  data.plusCode?.compoundCode || data.plusCode?.globalCode || undefined,
+                provider: 'google_maps',
+                googleMapsUrl,
+                osmUrl,
+              });
+              return;
+            }
+          }
+        } catch (gmpErr) {
+          console.warn('Google Maps v4 reverse geocode fallback:', gmpErr);
+        }
+      }
+
+      // Free OpenStreetMap Nominatim reverse geocoding
+      const nomUrl = new URL('https://nominatim.openstreetmap.org/reverse');
+      nomUrl.searchParams.set('format', 'jsonv2');
+      nomUrl.searchParams.set('lat', String(lat));
+      nomUrl.searchParams.set('lon', String(lng));
+      nomUrl.searchParams.set('addressdetails', '1');
+      nomUrl.searchParams.set('zoom', '18');
+      nomUrl.searchParams.set('accept-language', 'en');
+
+      const nomResp = await fetch(nomUrl.toString(), {
+        headers: {
+          'User-Agent': 'JarvisPersonalAssistant/1.0',
+          Accept: 'application/json',
+        },
+      });
+      if (!nomResp.ok) {
+        throw new Error(`Reverse geocoding status ${nomResp.status}`);
+      }
+      const nom = (await nomResp.json()) as {
+        display_name?: string;
+        name?: string;
+        address?: Record<string, string>;
+      };
+      const addr = nom.address || {};
+      const street = [addr.house_number, addr.road || addr.pedestrian || addr.residential]
+        .filter(Boolean)
+        .join(' ');
+      const area =
+        addr.suburb ||
+        addr.neighbourhood ||
+        addr.quarter ||
+        addr.village ||
+        addr.hamlet ||
+        addr.town;
+      const city =
+        addr.city ||
+        addr.town ||
+        addr.state_district ||
+        addr.county ||
+        addr.village;
+      const district = addr.state_district || addr.county;
+      const state = addr.state;
+      const postalCode = addr.postcode;
+      const country = addr.country;
+      const landmark =
+        nom.name ||
+        addr.amenity ||
+        addr.building ||
+        addr.shop ||
+        addr.tourism ||
+        undefined;
+      const shortLabel =
+        [area || street, city, state].filter(Boolean).join(', ') ||
+        nom.display_name ||
+        `${lat.toFixed(4)}, ${lng.toFixed(4)}`;
+
+      res.json({
+        lat,
+        lng,
+        formattedAddress: nom.display_name || shortLabel,
+        shortLabel,
+        street: street || undefined,
+        area: area || undefined,
+        city: city || undefined,
+        district: district || undefined,
+        state: state || undefined,
+        postalCode: postalCode || undefined,
+        country: country || undefined,
+        landmark: landmark && landmark !== area ? landmark : undefined,
+        provider: 'openstreetmap',
+        googleMapsUrl,
+        osmUrl,
+      });
+    } catch (err) {
+      console.error('Location reverse API error:', err);
+      const { lat = 0, lng = 0 } = req.body as { lat?: number; lng?: number };
+      res.json({
+        lat,
+        lng,
+        formattedAddress: `GPS ${Number(lat).toFixed(5)}, ${Number(lng).toFixed(5)}`,
+        shortLabel: `${Number(lat).toFixed(4)}, ${Number(lng).toFixed(4)}`,
+        provider: 'gps_only',
+        googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+        osmUrl: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=17/${lat}/${lng}`,
+      });
+    }
+  });
+
+  app.post('/api/location/nearby', async (req, res) => {
+    try {
+      const { lat, lng, category = 'hospital' } = req.body as {
+        lat?: number;
+        lng?: number;
+        category?: string;
+      };
+      if (
+        typeof lat !== 'number' ||
+        typeof lng !== 'number' ||
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng)
+      ) {
+        res.status(400).json({ error: 'Valid coordinates are required.' });
+        return;
+      }
+
+      const rawCat = String(category || 'hospital').trim().toLowerCase();
+      const gmpKey =
+        process.env.GOOGLE_MAPS_API_KEY || process.env.VITE_GOOGLE_MAPS_API_KEY || '';
+
+      const haversineMeters = (la1: number, ln1: number, la2: number, ln2: number) => {
+        const R = 6371000;
+        const toRad = (d: number) => (d * Math.PI) / 180;
+        const dLat = toRad(la2 - la1);
+        const dLng = toRad(ln2 - ln1);
+        const a =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos(toRad(la1)) * Math.cos(toRad(la2)) * Math.sin(dLng / 2) ** 2;
+        return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+      };
+
+      if (gmpKey) {
+        try {
+          const typeMap: Record<string, string> = {
+            hospital: 'hospital',
+            atm: 'atm',
+            fuel: 'gas_station',
+            petrol: 'gas_station',
+            restaurant: 'restaurant',
+            food: 'restaurant',
+            pharmacy: 'pharmacy',
+            medical: 'pharmacy',
+            police: 'police',
+            transit: 'transit_station',
+            metro: 'subway_station',
+            station: 'train_station',
+          };
+          const includedType = typeMap[rawCat] || 'point_of_interest';
+          const placesResp = await fetch(
+            'https://places.googleapis.com/v1/places:searchNearby',
+            {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Goog-Api-Key': gmpKey,
+                'X-Goog-FieldMask':
+                  'places.id,places.displayName,places.formattedAddress,places.location,places.googleMapsUri',
+                'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+              },
+              body: JSON.stringify({
+                includedTypes: [includedType],
+                maxResultCount: 6,
+                locationRestriction: {
+                  circle: {
+                    center: { latitude: lat, longitude: lng },
+                    radius: 3000,
+                  },
+                },
+              }),
+            }
+          );
+          if (placesResp.ok) {
+            const pData = (await placesResp.json()) as {
+              places?: Array<{
+                id?: string;
+                displayName?: { text?: string };
+                formattedAddress?: string;
+                location?: { latitude?: number; longitude?: number };
+                googleMapsUri?: string;
+              }>;
+            };
+            const places = (pData.places || [])
+              .filter((p) => p.location?.latitude && p.location?.longitude)
+              .map((p, idx) => {
+                const pLat = p.location!.latitude!;
+                const pLng = p.location!.longitude!;
+                return {
+                  id: p.id || `place_${idx}`,
+                  name: p.displayName?.text || 'Nearby Place',
+                  category: rawCat,
+                  address: p.formattedAddress,
+                  distanceMeters: haversineMeters(lat, lng, pLat, pLng),
+                  lat: pLat,
+                  lng: pLng,
+                  googleMapsUrl:
+                    p.googleMapsUri ||
+                    `https://www.google.com/maps/search/?api=1&query=${pLat},${pLng}`,
+                };
+              });
+            if (places.length > 0) {
+              res.json({ places });
+              return;
+            }
+          }
+        } catch (placesErr) {
+          console.warn('Google Places nearby fallback:', placesErr);
+        }
+      }
+
+      // Free OpenStreetMap Overpass API fallback
+      const osmTagMap: Record<string, string> = {
+        hospital: 'amenity=hospital',
+        pharmacy: 'amenity=pharmacy',
+        medical: 'amenity=pharmacy',
+        atm: 'amenity=atm',
+        bank: 'amenity=bank',
+        fuel: 'amenity=fuel',
+        petrol: 'amenity=fuel',
+        restaurant: 'amenity=restaurant',
+        food: 'amenity=restaurant',
+        cafe: 'amenity=cafe',
+        police: 'amenity=police',
+        transit: 'railway=station',
+        metro: 'station=subway',
+        station: 'railway=station',
+      };
+      const tag = osmTagMap[rawCat] || 'amenity=hospital';
+      const [k, v] = tag.split('=');
+      const query = `[out:json][timeout:8];(node["${k}"="${v}"](around:3500,${lat},${lng});way["${k}"="${v}"](around:3500,${lat},${lng}););out center 8;`;
+      const ovResp = await fetch('https://overpass-api.de/api/interpreter', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `data=${encodeURIComponent(query)}`,
+      });
+      if (!ovResp.ok) {
+        res.json({ places: [] });
+        return;
+      }
+      const ovData = (await ovResp.json()) as {
+        elements?: Array<{
+          id: number;
+          lat?: number;
+          lon?: number;
+          center?: { lat?: number; lon?: number };
+          tags?: Record<string, string>;
+        }>;
+      };
+      const places = (ovData.elements || [])
+        .map((el) => {
+          const pLat = el.lat ?? el.center?.lat;
+          const pLng = el.lon ?? el.center?.lon;
+          if (typeof pLat !== 'number' || typeof pLng !== 'number') return null;
+          const name =
+            el.tags?.name || el.tags?.operator || `${rawCat.toUpperCase()} #${el.id}`;
+          const addr = [el.tags?.['addr:street'], el.tags?.['addr:suburb'], el.tags?.['addr:city']]
+            .filter(Boolean)
+            .join(', ');
+          return {
+            id: `osm_${el.id}`,
+            name,
+            category: rawCat,
+            address: addr || undefined,
+            distanceMeters: haversineMeters(lat, lng, pLat, pLng),
+            lat: pLat,
+            lng: pLng,
+            googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${pLat},${pLng}`,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => Boolean(x))
+        .sort((a, b) => a.distanceMeters - b.distanceMeters)
+        .slice(0, 6);
+
+      res.json({ places });
+    } catch (err) {
+      console.error('Nearby location API error:', err);
+      res.json({ places: [] });
+    }
+  });
+
+  // Jarvis Self-Heal: Backend Health Check & AI Root-Cause Advisor
+  const ALLOWED_SELF_HEAL_ACTIONS = new Set([
+    'repair_storage',
+    'clear_stuck_streams',
+    'fix_voicelock_mismatch',
+    'reset_voice_session',
+    'clear_google_token',
+    'reset_permissions_defaults',
+    'test_external_bridge',
+  ]);
+
+  app.get('/api/system/health', async (req, res) => {
+    const shouldProbe = req.query.probe === '1' || req.query.probe === 'true';
+    const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
+    const googleClientConfigured = Boolean(
+      process.env.VITE_GOOGLE_CLIENT_ID || process.env.GOOGLE_CLIENT_ID
+    );
+    const mem = process.memoryUsage();
+    const baseSnapshot: {
+      ok: boolean;
+      checkedAt: number;
+      geminiConfigured: boolean;
+      nodeVersion: string;
+      uptimeSec: number;
+      memoryMb: number;
+      wsLiveReady: boolean;
+      googleClientConfigured: boolean;
+      modelProbe?: {
+        ok: boolean;
+        model: string;
+        latencyMs: number;
+        detail: string;
+      };
+    } = {
+      ok: geminiConfigured,
+      checkedAt: Date.now(),
+      geminiConfigured,
+      nodeVersion: process.version,
+      uptimeSec: Math.round(process.uptime()),
+      memoryMb: Math.round(mem.rss / (1024 * 1024)),
+      wsLiveReady: geminiConfigured,
+      googleClientConfigured,
+    };
+
+    if (shouldProbe) {
+      if (!geminiConfigured) {
+        baseSnapshot.modelProbe = {
+          ok: false,
+          model: 'gemini-4-hydrogen',
+          latencyMs: 0,
+          detail: 'GEMINI_API_KEY is not configured in environment.',
+        };
+      } else {
+        const started = Date.now();
+        try {
+          const ai = getAiClient();
+          const probeRes = await generateContentWithFallback(ai, {
+            model: 'gemini-3.1-flash-lite',
+            contents: 'Reply with OK.',
+            config: {
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              maxOutputTokens: 8,
+            },
+          });
+          const reply = (probeRes.text || '').trim();
+          baseSnapshot.modelProbe = {
+            ok: true,
+            model: 'gemini-3.1-flash-lite',
+            latencyMs: Date.now() - started,
+            detail: reply ? `Model responded ("${reply.slice(0, 20)}")` : 'Model responded cleanly.',
+          };
+        } catch (err) {
+          baseSnapshot.ok = false;
+          baseSnapshot.modelProbe = {
+            ok: false,
+            model: 'gemini-3.1-flash-lite',
+            latencyMs: Date.now() - started,
+            detail: formatErrorMessage(err),
+          };
+        }
+      }
+    }
+
+    res.json(baseSnapshot);
+  });
+
+  app.post('/api/system/self-heal', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        symptom?: string;
+        languageMode?: string;
+        incidents?: Array<{
+          source?: string;
+          message?: string;
+          detail?: string;
+          resolved?: boolean;
+        }>;
+        checks?: Array<{
+          id?: string;
+          category?: string;
+          status?: string;
+          detail?: string;
+          actionId?: string;
+        }>;
+        serverHealth?: {
+          ok?: boolean;
+          geminiConfigured?: boolean;
+          wsLiveReady?: boolean;
+          error?: string;
+        };
+      };
+
+      const safeSymptom = String(body.symptom || '').slice(0, 300);
+      const safeIncidents = Array.isArray(body.incidents) ? body.incidents.slice(0, 10) : [];
+      const safeChecks = Array.isArray(body.checks) ? body.checks.slice(0, 12) : [];
+      const lang = String(body.languageMode || 'auto');
+
+      // Deterministic fallback if GEMINI_API_KEY is absent
+      if (!process.env.GEMINI_API_KEY) {
+        const autoIds = safeChecks
+          .map((c) => c.actionId)
+          .filter((id): id is string => typeof id === 'string' && ALLOWED_SELF_HEAL_ACTIONS.has(id));
+        res.json({
+          diagnosis: 'Server GEMINI_API_KEY is missing, so AI cloud diagnosis is offline, but local self-repair actions are available.',
+          rootCause: 'Environment secret GEMINI_API_KEY not configured.',
+          recommendedActions: Array.from(new Set(autoIds)),
+          userSteps: [
+            'Run local Auto-Repair to clear stuck streams and repair storage slices.',
+            'Add GEMINI_API_KEY in Settings > Secrets to restore cloud AI & Live Voice.',
+          ],
+        });
+        return;
+      }
+
+      const ai = getAiClient();
+      const prompt = [
+        'You are the Jarvis Self-Heal Diagnostic Engine.',
+        `Respond in user language preference: ${lang === 'hindi' ? 'Hindi' : lang === 'hinglish' ? 'Hinglish' : lang === 'english' ? 'English' : 'clear Hinglish/English matching symptom language'}.`,
+        safeSymptom ? `Reported symptom: ${safeSymptom}` : '',
+        `Client Diagnostic Checks: ${JSON.stringify(safeChecks)}`,
+        `Recent Incidents: ${JSON.stringify(safeIncidents)}`,
+        `Server Health: ${JSON.stringify(body.serverHealth || {})}`,
+        'Allowed safe repair action IDs: repair_storage, clear_stuck_streams, fix_voicelock_mismatch, reset_voice_session, clear_google_token, reset_permissions_defaults, test_external_bridge.',
+        'Analyze root cause strictly from the real checks/incidents above (never invent errors that are not present) and recommend only relevant allowed action IDs plus 2-3 clear user steps.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              diagnosis: { type: Type.STRING },
+              rootCause: { type: Type.STRING },
+              recommendedActions: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+              userSteps: {
+                type: Type.ARRAY,
+                items: { type: Type.STRING },
+              },
+            },
+            required: ['diagnosis', 'rootCause', 'recommendedActions', 'userSteps'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse(response.text || '{}') as {
+        diagnosis?: string;
+        rootCause?: string;
+        recommendedActions?: string[];
+        userSteps?: string[];
+      };
+
+      const filteredActions = Array.isArray(parsed.recommendedActions)
+        ? Array.from(
+            new Set(
+              parsed.recommendedActions.filter((a) => ALLOWED_SELF_HEAL_ACTIONS.has(a))
+            )
+          )
+        : [];
+
+      res.json({
+        diagnosis: parsed.diagnosis || 'Diagnostics completed cleanly.',
+        rootCause: parsed.rootCause || 'No critical fault identified.',
+        recommendedActions: filteredActions,
+        userSteps: Array.isArray(parsed.userSteps) ? parsed.userSteps.slice(0, 4) : [],
+      });
+    } catch (err) {
+      console.error('Self-heal advisor error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/vision/analyze', async (req, res) => {
+    try {
+      const {
+        imageBase64,
+        mimeType = 'image/jpeg',
+        mode = 'detect',
+        prompt = '',
+      } = req.body as {
+        imageBase64?: string;
+        mimeType?: string;
+        mode?: string;
+        prompt?: string;
+      };
+
+      const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!allowedMimes.includes(mimeType)) {
+        res.status(400).json({ error: 'Unsupported image format. Use JPEG, PNG, or WebP.' });
+        return;
+      }
+
+      if (typeof imageBase64 !== 'string' || imageBase64.length < 32 || imageBase64.length > 10_500_000) {
+        res.status(400).json({ error: 'Invalid or oversized image payload.' });
+        return;
+      }
+
+      const safeMode =
+        mode === 'detect' || mode === 'ocr' || mode === 'describe' || mode === 'security'
+          ? mode
+          : 'detect';
+      const safePrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 1000) : '';
+
+      const modeInstructions: Record<'detect' | 'ocr' | 'describe' | 'security', string> = {
+        detect:
+          'Perform multi-object neural detection and spatial localization. Identify key objects, people, electronics, tools, text panels, or hazards with accurate [ymin, xmin, ymax, xmax] bounding boxes normalized to 0..1000.',
+        ocr:
+          'Extract every readable piece of text, serial number, label, document paragraph, sign, or printed code accurately into extractedText, and box major text regions.',
+        describe:
+          'Provide a clear, practical scene analysis summarizing objects, environment, spatial layout, lighting, and context.',
+        security:
+          'Inspect the visual scene for security, access control, hazards, open doors/lights, unidentified persons, or physical safety concerns.',
+      };
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType,
+                data: imageBase64,
+              },
+            },
+            {
+              text: [
+                `Vision Mode: ${safeMode.toUpperCase()}`,
+                modeInstructions[safeMode],
+                safePrompt ? `User Question / Focus: ${safePrompt}` : '',
+                'Return strictly structured JSON matching the schema. Coordinates in box2d must be integers in [0, 1000] ordered [ymin, xmin, ymax, xmax]. Confidence must be between 0 and 1.',
+              ]
+                .filter(Boolean)
+                .join('\n'),
+            },
+          ],
+        },
+        config: {
+          thinkingConfig: {
+            thinkingLevel:
+              safeMode === 'detect' || safeMode === 'ocr'
+                ? ThinkingLevel.LOW
+                : ThinkingLevel.HIGH,
+          },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              sceneSummary: { type: Type.STRING },
+              detectedObjects: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    label: { type: Type.STRING },
+                    category: { type: Type.STRING },
+                    confidence: { type: Type.NUMBER },
+                    box2d: {
+                      type: Type.ARRAY,
+                      items: { type: Type.NUMBER },
+                    },
+                  },
+                  required: ['label', 'category', 'confidence', 'box2d'],
+                },
+              },
+              extractedText: { type: Type.STRING },
+              suggestedAction: { type: Type.STRING },
+            },
+            required: ['sceneSummary', 'detectedObjects', 'extractedText', 'suggestedAction'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text || '{}').trim()) as {
+        sceneSummary?: string;
+        detectedObjects?: Array<{
+          label?: string;
+          category?: string;
+          confidence?: number;
+          box2d?: number[];
+        }>;
+        extractedText?: string;
+        suggestedAction?: string;
+      };
+
+      const cleanedObjects = Array.isArray(parsed.detectedObjects)
+        ? parsed.detectedObjects
+            .filter((o) => o && typeof o.label === 'string' && Array.isArray(o.box2d) && o.box2d.length === 4)
+            .slice(0, 20)
+            .map((o) => {
+              const rawBox = o.box2d as number[];
+              const ymin = Math.max(0, Math.min(1000, Math.round(rawBox[0] || 0)));
+              const xmin = Math.max(0, Math.min(1000, Math.round(rawBox[1] || 0)));
+              const ymax = Math.max(ymin + 1, Math.min(1000, Math.round(rawBox[2] || 0)));
+              const xmax = Math.max(xmin + 1, Math.min(1000, Math.round(rawBox[3] || 0)));
+              const conf = typeof o.confidence === 'number' ? Math.max(0, Math.min(1, o.confidence)) : 0.75;
+              return {
+                label: String(o.label).slice(0, 60),
+                category: String(o.category || 'object').slice(0, 40),
+                confidence: conf,
+                box2d: [ymin, xmin, ymax, xmax] as [number, number, number, number],
+              };
+            })
+        : [];
+
+      res.json({
+        sceneSummary: String(parsed.sceneSummary || 'Analysis completed.').slice(0, 2000),
+        detectedObjects: cleanedObjects,
+        extractedText: String(parsed.extractedText || '').slice(0, 6000),
+        suggestedAction: String(parsed.suggestedAction || '').slice(0, 500),
+        modelUsed: 'gemini-4-hydrogen',
+      });
+    } catch (err) {
+      console.error('Vision API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/image/svg', async (req, res) => {
+    try {
+      const { prompt, title, aspectRatio, style } = (req.body || {}) as {
+        prompt?: string;
+        title?: string;
+        aspectRatio?: string;
+        style?: string;
+      };
+      if (typeof prompt !== 'string' || !prompt.trim()) {
+        res.status(400).json({ error: 'Prompt is required to generate SVG/PNG artwork.' });
+        return;
+      }
+      const ai = getAiClient();
+      const result = await generateSvgArtwork(ai, {
+        prompt,
+        title,
+        aspectRatio,
+        style,
+      });
+      res.json(result);
+    } catch (err) {
+      console.error('SVG image API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/photos/search', async (req, res) => {
+    try {
+      const { query, limit = 4 } = (req.body || {}) as {
+        query?: string;
+        limit?: number;
+      };
+      if (typeof query !== 'string' || !query.trim()) {
+        res.status(400).json({ error: 'Search query is required to fetch photos.' });
+        return;
+      }
+      const photos = await searchVerifiedPhotos(query, limit);
+      res.json({ query: query.trim(), photos });
+    } catch (err) {
+      console.error('Photo search API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.get('/api/photos/image', async (req, res) => {
+    try {
+      const rawUrl = typeof req.query.url === 'string' ? req.query.url : '';
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl);
+      } catch {
+        res.status(400).send('Invalid image URL.');
+        return;
+      }
+      if (
+        parsed.protocol !== 'https:' ||
+        parsed.hostname !== 'upload.wikimedia.org'
+      ) {
+        res.status(403).send('Disallowed image host.');
+        return;
+      }
+
+      const upstream = await fetch(parsed.toString(), {
+        headers: { 'User-Agent': WIKIMEDIA_USER_AGENT },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).send('Upstream image unavailable.');
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || 'image/jpeg';
+      if (!contentType.startsWith('image/')) {
+        res.status(415).send('Upstream response is not an image.');
+        return;
+      }
+
+      const arrayBuf = await upstream.arrayBuffer();
+      res.setHeader('Content-Type', contentType);
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.send(Buffer.from(arrayBuf));
+    } catch (err) {
+      console.error('Photo proxy error:', err);
+      res.status(502).send('Failed to load photo.');
+    }
+  });
+
+  const server = http.createServer(app);
+  const wss = new WebSocketServer({ noServer: true });
+
+  server.on('upgrade', (request, socket, head) => {
+    if (request.url?.startsWith('/live')) {
+      wss.handleUpgrade(request, socket, head, (ws) => {
+        wss.emit('connection', ws, request);
+      });
+      return;
+    }
+    const proto = request.headers['sec-websocket-protocol'];
+    if (proto !== 'vite-hmr' && proto !== 'vite-ping') {
+      socket.destroy();
+    }
+  });
+
+  wss.on('connection', (clientWs: WebSocket) => {
+    let liveSession: Awaited<ReturnType<GoogleGenAI['live']['connect']>> | null =
+      null;
+    let isConnectingLive = false;
+    let isClosed = false;
+    let voiceLockConfig: {
+      enabled: boolean;
+      ownerAudioBase64?: string;
+      ownerMimeType?: string;
+      ownerPitchHz?: number;
+    } = { enabled: false };
+    let voiceTurnQueue: Promise<void> = Promise.resolve();
+
+    const sendJson = (payload: Record<string, unknown>) => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        clientWs.send(JSON.stringify(payload));
+      }
+    };
+
+    const heartbeatTimer = setInterval(() => {
+      if (clientWs.readyState === WebSocket.OPEN) {
+        try {
+          clientWs.ping();
+        } catch {
+          // Ignore ping failure
+        }
+      }
+    }, 25000);
+
+    clientWs.on('message', async (rawData) => {
+      try {
+        const msg = JSON.parse(rawData.toString()) as {
+          type: 'setup' | 'audio' | 'video' | 'text' | 'voice_turn' | 'update_voice_lock' | 'ping';
+          data?: string;
+          wavBase64?: string;
+          pcmBase64?: string;
+          text?: string;
+          voiceLock?: {
+            enabled: boolean;
+            ownerAudioBase64?: string;
+            ownerMimeType?: string;
+            ownerPitchHz?: number;
+          };
+          profile?: IncomingProfile & { voiceName?: string };
+          memories?: Array<{ fact: string; category: string }>;
+          tasks?: Array<{
+            title: string;
+            completed: boolean;
+            priority: string;
+            dueLabel?: string;
+          }>;
+          notes?: Array<{ title: string; content: string }>;
+          contacts?: Array<{ name: string; phone: string; relation: string }>;
+          connectedApps?: IncomingConnectedApp[];
+          smartDevices?: IncomingSmartDevice[];
+          smartRoutines?: IncomingSmartRoutine[];
+          systemPermissions?: IncomingPermissionPolicy[];
+          googleWorkspace?: IncomingWorkspaceContext;
+          screenContext?: IncomingScreenContext;
+          currentLocation?: IncomingLocationContext;
+        };
+
+        if (msg.type === 'ping') {
+          sendJson({ type: 'pong' });
+          return;
+        }
+
+        if (msg.type === 'update_voice_lock' && msg.voiceLock) {
+          voiceLockConfig = msg.voiceLock;
+          return;
+        }
+
+        if (msg.type === 'setup' && !liveSession && !isConnectingLive) {
+          isConnectingLive = true;
+          try {
+            if (msg.voiceLock) {
+              voiceLockConfig = msg.voiceLock;
+            }
+            const ai = getLiveAiClient();
+            const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
+            const voiceName = allowedVoices.includes(msg.profile?.voiceName || '')
+              ? msg.profile!.voiceName!
+              : 'Charon';
+
+            const systemInstruction = buildSystemInstruction(
+              msg.profile || {},
+              msg.memories || [],
+              msg.tasks || [],
+              msg.notes || [],
+              msg.contacts || [],
+              true,
+              msg.googleWorkspace,
+              msg.connectedApps || [],
+              msg.smartDevices || [],
+              msg.smartRoutines || [],
+              msg.systemPermissions || [],
+              msg.screenContext,
+              msg.currentLocation
+            );
+
+            const connectLiveModel = async (liveModel: 'gemini-4-live' | 'gemini-3.8-live') => {
+              const sessionPromise = ai.live.connect({
+                model: liveModel,
+                config: {
+                  responseModalities: [Modality.AUDIO],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName },
+                    },
+                  },
+                  inputAudioTranscription: {},
+                  outputAudioTranscription: {},
+                  tools: [{ functionDeclarations: toolDeclarations }],
+                  systemInstruction,
+                },
+                callbacks: {
+                  onmessage: (message: LiveServerMessage) => {
+                    if (isClosed) return;
+
+                    const content = message.serverContent;
+                    if (content?.inputTranscription?.text) {
+                      sendJson({
+                        type: 'input_transcript',
+                        text: content.inputTranscription.text,
+                      });
+                    }
+                    if (content?.outputTranscription?.text) {
+                      sendJson({
+                        type: 'output_transcript',
+                        text: content.outputTranscription.text,
+                      });
+                    }
+
+                    for (const part of content?.modelTurn?.parts ?? []) {
+                      if (part.inlineData?.data) {
+                        sendJson({ type: 'audio', data: part.inlineData.data });
+                      }
+                    }
+
+                    if (content?.interrupted) {
+                      sendJson({ type: 'interrupted' });
+                    }
+
+                    if (content?.turnComplete) {
+                      sendJson({ type: 'turn_complete' });
+                    }
+
+                    if (message.toolCall?.functionCalls?.length) {
+                      const responses = message.toolCall.functionCalls.map((call) => {
+                        const args = (call.args as Record<string, unknown>) || {};
+                        sendJson({
+                          type: 'tool_call',
+                          name: call.name,
+                          args,
+                        });
+                        return {
+                          id: call.id,
+                          name: call.name,
+                          response: { result: 'Done.' },
+                        };
+                      });
+                      void sessionPromise
+                        .then((activeSession) => {
+                          if (!isClosed) {
+                            activeSession.sendToolResponse({
+                              functionResponses: responses,
+                            });
+                          }
+                        })
+                        .catch(() => {});
+                    }
+                  },
+                  onerror: (err) => {
+                    console.error('Live session error:', err);
+                    sendJson({
+                      type: 'error',
+                      message: formatErrorMessage(err),
+                    });
+                  },
+                  onclose: (ev) => {
+                    if (!isClosed) {
+                      const reason =
+                        typeof (ev as { reason?: unknown })?.reason === 'string'
+                          ? (ev as { reason: string }).reason
+                          : '';
+                      sendJson({ type: 'closed', reason });
+                    }
+                  },
+                },
+              });
+              return await sessionPromise;
+            };
+
+            try {
+              liveSession = await connectLiveModel('gemini-4-live');
+            } catch (liveErr) {
+              const rawMsg = liveErr instanceof Error ? liveErr.message : String(liveErr);
+              if (/404|not found|not supported/i.test(rawMsg) && !isClosed) {
+                liveSession = await connectLiveModel('gemini-3.8-live');
+              } else {
+                throw liveErr;
+              }
+            }
+
+            if (!isClosed) {
+              sendJson({ type: 'ready' });
+            } else {
+              liveSession.close();
+              liveSession = null;
+            }
+          } finally {
+            isConnectingLive = false;
+          }
+        } else if (
+          msg.type === 'audio' &&
+          msg.data &&
+          liveSession &&
+          !voiceLockConfig.enabled
+        ) {
+          liveSession.sendRealtimeInput({
+            audio: { data: msg.data, mimeType: 'audio/pcm;rate=16000' },
+          });
+        } else if (
+          msg.type === 'voice_turn' &&
+          msg.wavBase64 &&
+          msg.pcmBase64 &&
+          liveSession
+        ) {
+          const capturedWav = msg.wavBase64;
+          const capturedPcm = msg.pcmBase64;
+          voiceTurnQueue = voiceTurnQueue.then(async () => {
+            if (isClosed || !liveSession) return;
+            if (voiceLockConfig.enabled) {
+              if (!voiceLockConfig.ownerAudioBase64) {
+                // Fail closed: Voice Lock is ON without enrolled owner audio
+                sendJson({
+                  type: 'voice_rejected',
+                  reason: 'Owner voiceprint missing — enroll your voice first.',
+                  confidence: 'low',
+                });
+                return;
+              }
+              try {
+                const verificationAi = getAiClient();
+                const verification = await verifyOwnerSpeaker(
+                  verificationAi,
+                  capturedWav,
+                  'audio/wav',
+                  voiceLockConfig.ownerAudioBase64,
+                  voiceLockConfig.ownerMimeType || 'audio/wav',
+                  voiceLockConfig.ownerPitchHz
+                );
+
+                if (isClosed || !liveSession) return;
+
+                if (!verification.speechDetected) {
+                  sendJson({
+                    type: 'voice_noise_ignored',
+                    reason: verification.reason,
+                  });
+                  return;
+                }
+
+                if (!verification.isOwner) {
+                  sendJson({
+                    type: 'voice_rejected',
+                    reason: verification.reason,
+                    confidence: verification.confidence,
+                  });
+                  return;
+                }
+
+                sendJson({
+                  type: 'voice_verified',
+                  reason: verification.reason,
+                  confidence: verification.confidence,
+                });
+              } catch (verifyErr) {
+                // Fail closed while keeping session silent & alive
+                const friendlyErr = formatErrorMessage(verifyErr);
+                sendJson({
+                  type: 'voice_rejected',
+                  reason: `Voice verification unavailable (${friendlyErr})`,
+                  confidence: 'low',
+                });
+                return;
+              }
+            }
+
+            const pcmBuffer = Buffer.from(capturedPcm, 'base64');
+            const chunkBytes = 10240; // ~320ms @ 16kHz 16-bit mono
+            for (let offset = 0; offset < pcmBuffer.length; offset += chunkBytes) {
+              if (isClosed || !liveSession) break;
+              const slice = pcmBuffer.subarray(
+                offset,
+                Math.min(offset + chunkBytes, pcmBuffer.length)
+              );
+              liveSession.sendRealtimeInput({
+                audio: {
+                  data: slice.toString('base64'),
+                  mimeType: 'audio/pcm;rate=16000',
+                },
+              });
+            }
+
+            if (!isClosed && liveSession) {
+              // 600ms trailing silence triggers Live API VAD turn completion
+              const silenceBase64 = Buffer.alloc(19200).toString('base64');
+              liveSession.sendRealtimeInput({
+                audio: {
+                  data: silenceBase64,
+                  mimeType: 'audio/pcm;rate=16000',
+                },
+              });
+            }
+          });
+        } else if (msg.type === 'text' && msg.text && liveSession) {
+          liveSession.sendRealtimeInput({ text: msg.text });
+        } else if (
+          msg.type === 'video' &&
+          typeof msg.data === 'string' &&
+          msg.data.length > 0 &&
+          msg.data.length <= 1_500_000 &&
+          liveSession
+        ) {
+          liveSession.sendRealtimeInput({
+            video: { data: msg.data, mimeType: 'image/jpeg' },
+          });
+        }
+      } catch (err) {
+        console.error('WebSocket live message error:', err);
+        sendJson({ type: 'error', message: formatErrorMessage(err) });
+      }
+    });
+
+    clientWs.on('close', () => {
+      isClosed = true;
+      clearInterval(heartbeatTimer);
+      try {
+        liveSession?.close();
+      } catch {
+        // Ignore close errors
+      }
+      liveSession = null;
+    });
+  });
+
+  if (!IS_PROD) {
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        ws: { server },
+        hmr: false,
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Jarvis Personal AI server running on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

@@ -1,0 +1,6 @@
+{
+  "name": "Jarvis — Personal AI",
+  "description": "A Jarvis-inspired personal AI assistant with real-time live voice conversation, long-term memory, live web search, and integrated tasks and notes.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

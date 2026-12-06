@@ -1,0 +1,115 @@
+import { Capacitor } from '@capacitor/core';
+
+const DEFAULT_NATIVE_BACKEND_URL =
+  'https://ais-pre-n4432nq36lg4hzju23thi5-139790000955.asia-northeast1.run.app';
+const STORAGE_KEY = 'jarvis_backend_url';
+
+function normalizeBaseUrl(raw?: string | null): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return '';
+  return trimmed.replace(/\/+$/, '');
+}
+
+export function isNativeCapacitorApp(): boolean {
+  try {
+    return Capacitor.isNativePlatform();
+  } catch {
+    return false;
+  }
+}
+
+export function getBackendBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+
+  const stored = normalizeBaseUrl(window.localStorage.getItem(STORAGE_KEY));
+  if (stored) return stored;
+
+  const envUrl = normalizeBaseUrl(
+    import.meta.env.VITE_JARVIS_BACKEND_URL as string | undefined
+  );
+
+  if (isNativeCapacitorApp()) {
+    return envUrl || DEFAULT_NATIVE_BACKEND_URL;
+  }
+
+  return '';
+}
+
+export function setBackendBaseUrl(url: string): void {
+  if (typeof window === 'undefined') return;
+  const clean = normalizeBaseUrl(url);
+  if (!clean) {
+    window.localStorage.removeItem(STORAGE_KEY);
+  } else {
+    window.localStorage.setItem(STORAGE_KEY, clean);
+  }
+}
+
+export function resolveApiUrl(path: string): string {
+  if (!path.startsWith('/')) return path;
+  const base = getBackendBaseUrl();
+  return base ? `${base}${path}` : path;
+}
+
+export function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  return window.fetch(resolveApiUrl(input), init);
+}
+
+export function getLiveWebSocketUrl(): string {
+  const base = getBackendBaseUrl();
+  if (base) {
+    const wsBase = base
+      .replace(/^https:\/\//i, 'wss://')
+      .replace(/^http:\/\//i, 'ws://');
+    return `${wsBase}/live`;
+  }
+  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${protocol}//${window.location.host}/live`;
+}
+
+let proxyInstalled = false;
+
+export function installCapacitorFetchProxy(): void {
+  if (proxyInstalled || typeof window === 'undefined') return;
+  proxyInstalled = true;
+
+  // Never override window.fetch on standard web browsers (some environments expose fetch as getter-only).
+  if (!isNativeCapacitorApp()) return;
+
+  try {
+    const originalFetch = window.fetch.bind(window);
+    const wrappedFetch = (input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof input === 'string' && input.startsWith('/api/')) {
+        return originalFetch(resolveApiUrl(input), init);
+      }
+      if (input instanceof Request) {
+        const reqUrl = input.url;
+        const originPrefix = `${window.location.origin}/api/`;
+        if (reqUrl.startsWith(originPrefix)) {
+          const rel = reqUrl.slice(window.location.origin.length);
+          const resolved = resolveApiUrl(rel);
+          if (resolved !== rel) {
+            return originalFetch(new Request(resolved, input), init);
+          }
+        }
+      }
+      return originalFetch(input, init);
+    };
+
+    const desc =
+      Object.getOwnPropertyDescriptor(window, 'fetch') ||
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(window), 'fetch');
+
+    if (desc && desc.configurable === false && !desc.writable) {
+      return;
+    }
+
+    Object.defineProperty(window, 'fetch', {
+      value: wrappedFetch,
+      configurable: true,
+      writable: true,
+    });
+  } catch {
+    // Fallback handled directly by apiFetch(...) callers
+  }
+}
