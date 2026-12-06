@@ -3,31 +3,30 @@ import { Menu, Plus } from 'lucide-react';
 import type { ViewMode } from '../types/assistant';
 
 interface HeaderProps {
-  activeView: ViewMode;
-  onChangeView: (view: ViewMode) => void;
   contextTitle: string;
-  openTasksCount: number;
-  memoryCount: number;
   onNewChat: () => void;
   onOpenMobileSidebar: () => void;
+}
+
+interface BottomNavTabsProps {
+  activeView: ViewMode;
+  onChangeView: (view: ViewMode) => void;
+  openTasksCount: number;
+  memoryCount: number;
 }
 
 const JARVIS_LOGO_SRC =
   '/assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png';
 
 export function Header({
-  activeView,
-  onChangeView,
   contextTitle,
-  openTasksCount,
-  memoryCount,
   onNewChat,
   onOpenMobileSidebar,
 }: HeaderProps) {
   return (
-    <header className="h-14 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-4 sm:gap-8 shrink-0">
-      {/* Zone 1: Context title / Mobile menu */}
-      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+    <header className="h-12 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-3 shrink-0">
+      {/* Context title / Mobile menu */}
+      <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
         <button
           type="button"
           onClick={onOpenMobileSidebar}
@@ -43,15 +42,37 @@ export function Header({
             className="w-full h-full object-cover object-center"
           />
         </div>
-        <h1 className="hidden sm:block font-display font-semibold tracking-wide text-[15px] text-zinc-900 dark:text-sky-100 truncate max-w-[210px]">
+        <h1 className="font-display font-semibold tracking-wide text-[14px] sm:text-[15px] text-zinc-900 dark:text-sky-100 truncate">
           {contextTitle}
         </h1>
       </div>
 
-      {/* Zone 2: Workspace View Navigation Tabs */}
+      {/* Primary Action */}
+      <div className="flex items-center shrink-0">
+        <button
+          type="button"
+          onClick={onNewChat}
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-sky-500/30 bg-white dark:bg-sky-500/10 hover:bg-zinc-50 dark:hover:bg-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 transition-colors whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>New Thread</span>
+        </button>
+      </div>
+    </header>
+  );
+}
+
+export function BottomNavTabs({
+  activeView,
+  onChangeView,
+  openTasksCount,
+  memoryCount,
+}: BottomNavTabsProps) {
+  return (
+    <div className="px-2 sm:px-6 py-1.5 border-t border-zinc-200 dark:border-sky-500/20 bg-white/90 dark:bg-[#060B14]/95 backdrop-blur-md shrink-0 pb-[max(0.375rem,env(safe-area-inset-bottom))]">
       <nav
         aria-label="Workspace views"
-        className="flex items-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#09101B] border border-zinc-200/70 dark:border-sky-500/20 min-w-0 flex-1 sm:flex-initial overflow-x-auto max-w-full"
+        className="flex items-center justify-start sm:justify-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#09101B] border border-zinc-200/70 dark:border-sky-500/20 min-w-0 w-full overflow-x-auto"
       >
         <button
           type="button"
@@ -74,6 +95,17 @@ export function Header({
           }`}
         >
           Voice
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('music')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'music'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Music
         </button>
         <button
           type="button"
@@ -175,18 +207,6 @@ export function Header({
           Security
         </button>
       </nav>
-
-      {/* Zone 3: Primary Action */}
-      <div className="hidden sm:flex items-center shrink-0">
-        <button
-          type="button"
-          onClick={onNewChat}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-sky-500/30 bg-white dark:bg-sky-500/10 hover:bg-zinc-50 dark:hover:bg-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          <span>New Thread</span>
-        </button>
-      </div>
-    </header>
+    </div>
   );
 }

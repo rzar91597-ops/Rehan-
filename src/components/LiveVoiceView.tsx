@@ -1,12 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
+  CheckCircle2,
   Lock,
   Mic,
   MicOff,
   PhoneOff,
   Radio,
+  RefreshCw,
   Send,
+  Server,
   ShieldAlert,
   ShieldCheck,
   Monitor,
@@ -35,7 +38,13 @@ import {
 import { captureJpegFrameFromVideo } from '../lib/visionEngine';
 import { collectVisibleScreenElements } from '../lib/screenOperator';
 import { recordJarvisIncident } from '../lib/selfHeal';
-import { getLiveWebSocketUrl } from '../lib/apiBase';
+import {
+  apiFetch,
+  getBackendBaseUrl,
+  getLiveWebSocketUrl,
+  isNativeCapacitorApp,
+  setBackendBaseUrl,
+} from '../lib/apiBase';
 import type { GoogleWorkspaceSnapshot } from '../lib/googleWorkspace';
 import type {
   ConnectedAppConfig,
@@ -215,6 +224,13 @@ export function LiveVoiceView({
   const [enrollProgressMs, setEnrollProgressMs] = useState(0);
   const [cameraStreamActive, setCameraStreamActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [backendUnreachable, setBackendUnreachable] = useState(false);
+  const [showServerConfig, setShowServerConfig] = useState(false);
+  const [serverUrlInput, setServerUrlInput] = useState(() => getBackendBaseUrl());
+  const [serverTestStatus, setServerTestStatus] = useState<{
+    state: 'idle' | 'testing' | 'ok' | 'fail';
+    message?: string;
+  }>({ state: 'idle' });
 
   const wsRef = useRef<WebSocket | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
@@ -262,6 +278,7 @@ export function LiveVoiceView({
   const reconnectTimerRef = useRef<number | null>(null);
   const reconnectAttemptRef = useRef(0);
   const heartbeatTimerRef = useRef<number | null>(null);
+  const wsConnectTimerRef = useRef<number | null>(null);
   const watchdogTimerRef = useRef<number | null>(null);
   const lastHudEmitRef = useRef(0);
 
@@ -462,7 +479,7 @@ export function LiveVoiceView({
       needsGestureRef.current = false;
       setNeedsGesture(false);
       reconnectAttemptRef.current = 0;
-      void startVoiceSession(undefined, false, true);
+      void startVoiceSession(undefined, false, true, true);
     }
   }, [activateTick]);
 
@@ -744,6 +761,10 @@ export function LiveVoiceView({
       screenIntervalRef.current = null;
     }
 
+    if (wsConnectTimerRef.current) {
+      window.clearTimeout(wsConnectTimerRef.current);
+      wsConnectTimerRef.current = null;
+    }
     if (heartbeatTimerRef.current) {
       window.clearInterval(heartbeatTimerRef.current);
       heartbeatTimerRef.current = null;
@@ -788,6 +809,47 @@ export function LiveVoiceView({
     setAiLevel(0);
   };
 
+  const probeBackendHealth = async (contextLabel?: string): Promise<boolean> => {
+    const activeBase = getBackendBaseUrl() || window.location.origin;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 5000);
+    try {
+      const resp = await apiFetch('/api/health', {
+        cache: 'no-store',
+        signal: controller.signal,
+      });
+      if (resp.ok) {
+        setBackendUnreachable(false);
+        return true;
+      }
+      setBackendUnreachable(true);
+      setShowServerConfig(true);
+      const detail =
+        resp.status === 404
+          ? `JARVIS voice server (${activeBase}) is offline or not published (HTTP 404). Host/publish your backend or enter a live Server URL below.`
+          : resp.status === 401 || resp.status === 403 || resp.type === 'opaqueredirect'
+            ? `JARVIS voice server (${activeBase}) requires login/authorization (HTTP ${resp.status || 302}). Enter a publicly reachable Server URL below.`
+            : `JARVIS voice server (${activeBase}) returned HTTP ${resp.status}.`;
+      setErrorMsg(detail);
+      return false;
+    } catch (err) {
+      setBackendUnreachable(true);
+      setShowServerConfig(true);
+      const reason =
+        contextLabel === 'timeout'
+          ? 'timed out'
+          : err instanceof Error && err.name === 'AbortError'
+            ? 'timed out'
+            : 'is unreachable';
+      setErrorMsg(
+        `JARVIS voice server (${activeBase}) ${reason}. Check your internet connection or set a reachable Server URL below.`
+      );
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
   const MAX_AUTO_RECONNECT = 3;
 
   const scheduleReconnect = () => {
@@ -807,9 +869,12 @@ export function LiveVoiceView({
       setIsReconnecting(false);
       statusRef.current = 'error';
       setStatus('error');
-      setErrorMsg(
-        'Live voice link paused after repeated connection drops. Tap Activate when ready.'
+      setErrorMsg((prev) =>
+        prev && /HTTP \d+|unreachable|timed out|offline|published/i.test(prev)
+          ? prev
+          : 'Live voice link paused after repeated connection drops. Tap Activate Voice when ready.'
       );
+      void probeBackendHealth('reconnect-limit');
       return;
     }
 
@@ -934,9 +999,16 @@ export function LiveVoiceView({
   const startVoiceSession = async (
     overrideProfile?: UserProfile,
     announceVoiceSaved = false,
-    preserveTranscripts = false
+    preserveTranscripts = false,
+    forceRestart = false
   ) => {
-    if (statusRef.current === 'connecting' || statusRef.current === 'active') {
+    if (forceRestart) {
+      cleanupSession(true);
+      statusRef.current = 'idle';
+    } else if (
+      statusRef.current === 'connecting' ||
+      statusRef.current === 'active'
+    ) {
       return;
     }
     if (reconnectTimerRef.current) {
@@ -948,6 +1020,7 @@ export function LiveVoiceView({
     pendingVoiceSavedConfirmRef.current = announceVoiceSaved;
     const sessionId = ++sessionCounterRef.current;
     statusRef.current = 'connecting';
+    setBackendUnreachable(false);
     setErrorMsg(null);
     setVoiceGateStatus('idle');
     setVoiceGateReason(null);
@@ -1012,10 +1085,16 @@ export function LiveVoiceView({
         }
       };
 
+      const resumeAudioSafe = (ctx: AudioContext) =>
+        Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
+        ]);
+
       const inputCtx = createSafeAudioContext(16000);
       const outputCtx = createSafeAudioContext(24000);
-      await inputCtx.resume();
-      await outputCtx.resume();
+      await resumeAudioSafe(inputCtx);
+      await resumeAudioSafe(outputCtx);
       if (!isMountedRef.current || sessionCounterRef.current !== sessionId) {
         stream.getTracks().forEach((t) => t.stop());
         inputCtx.close().catch(() => {});
@@ -1028,6 +1107,25 @@ export function LiveVoiceView({
 
       const ws = new WebSocket(getLiveWebSocketUrl());
       wsRef.current = ws;
+
+      wsConnectTimerRef.current = window.setTimeout(() => {
+        if (sessionCounterRef.current !== sessionId || isReadyRef.current) return;
+        const timeoutErr = 'Voice server connection timed out.';
+        recordJarvisIncident({ source: 'voice', message: timeoutErr });
+        setErrorMsg(timeoutErr);
+        statusRef.current = 'error';
+        setStatus('error');
+        cleanupSession(false);
+        void probeBackendHealth('timeout').then((ok) => {
+          if (!isMountedRef.current) return;
+          if (!ok) {
+            manualStopRef.current = true;
+            setIsReconnecting(false);
+          } else {
+            scheduleReconnect();
+          }
+        });
+      }, 9000);
 
       ws.onopen = () => {
         if (heartbeatTimerRef.current) {
@@ -1112,9 +1210,14 @@ export function LiveVoiceView({
           }
 
           if (msg.type === 'ready') {
+            if (wsConnectTimerRef.current) {
+              window.clearTimeout(wsConnectTimerRef.current);
+              wsConnectTimerRef.current = null;
+            }
             isReadyRef.current = true;
             reconnectAttemptRef.current = 0;
             needsGestureRef.current = false;
+            setBackendUnreachable(false);
             setNeedsGesture(false);
             setIsReconnecting(false);
             statusRef.current = 'active';
@@ -1375,7 +1478,15 @@ export function LiveVoiceView({
         statusRef.current = 'error';
         setStatus('error');
         cleanupSession(false);
-        scheduleReconnect();
+        void probeBackendHealth('ws-error').then((ok) => {
+          if (!isMountedRef.current) return;
+          if (!ok) {
+            manualStopRef.current = true;
+            setIsReconnecting(false);
+          } else {
+            scheduleReconnect();
+          }
+        });
       };
 
       ws.onclose = (ev) => {
@@ -1396,10 +1507,25 @@ export function LiveVoiceView({
           cleanupSession(true);
           return;
         }
+        const neverOpened = !isReadyRef.current;
         statusRef.current = 'idle';
         setStatus('idle');
         cleanupSession(false);
-        scheduleReconnect();
+        if (neverOpened) {
+          void probeBackendHealth('ws-close').then((ok) => {
+            if (!isMountedRef.current) return;
+            if (!ok) {
+              manualStopRef.current = true;
+              setIsReconnecting(false);
+              statusRef.current = 'error';
+              setStatus('error');
+            } else {
+              scheduleReconnect();
+            }
+          });
+        } else {
+          scheduleReconnect();
+        }
       };
     } catch (err) {
       const errMsg = err instanceof Error ? err.message.toLowerCase() : '';
@@ -1512,8 +1638,18 @@ export function LiveVoiceView({
               assistantName={assistantName}
               label={`Speak with ${assistantName}`}
               onClick={
-                status !== 'active' && status !== 'connecting'
-                  ? () => void startVoiceSession()
+                status !== 'active'
+                  ? () => {
+                      reconnectAttemptRef.current = 0;
+                      void inputCtxRef.current?.resume().catch(() => {});
+                      void outputCtxRef.current?.resume().catch(() => {});
+                      void startVoiceSession(
+                        undefined,
+                        false,
+                        true,
+                        status === 'connecting'
+                      );
+                    }
                   : undefined
               }
             />
@@ -1559,8 +1695,78 @@ export function LiveVoiceView({
           )}
 
           {errorMsg && (
-            <div className="px-4 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300">
-              {errorMsg}
+            <div className="w-full max-w-xl px-4 py-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 space-y-2">
+              <p>{errorMsg}</p>
+            </div>
+          )}
+
+          {(showServerConfig || backendUnreachable) && (
+            <div className="w-full max-w-xl p-3.5 rounded-xl border border-sky-500/35 bg-white dark:bg-[#09101B]/95 text-xs space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-300">
+                  <Server className="w-4 h-4 shrink-0" />
+                  <span>JARVIS Server Connection</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowServerConfig(false)}
+                  className="text-[11px] text-zinc-500 hover:text-zinc-300"
+                >
+                  Hide
+                </button>
+              </div>
+              <p className="text-[11px] text-zinc-600 dark:text-zinc-400">
+                Android APK ko live voice aur chat ke liye published JARVIS backend URL chahiye (jaise Cloud Run / Render / Railway ya local Wi-Fi URL).
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={serverUrlInput}
+                  onChange={(e) => setServerUrlInput(e.target.value)}
+                  placeholder="https://your-jarvis-backend.run.app"
+                  className="flex-1 px-3 py-2 rounded-lg bg-zinc-50 dark:bg-[#070B11] border border-zinc-200 dark:border-sky-500/30 text-xs text-zinc-900 dark:text-sky-100 focus:outline-none focus:border-sky-500"
+                />
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const clean = serverUrlInput.trim();
+                      setBackendBaseUrl(clean);
+                      setServerTestStatus({ state: 'testing', message: 'Testing...' });
+                      const ok = await probeBackendHealth('manual-test');
+                      setServerTestStatus(
+                        ok
+                          ? { state: 'ok', message: 'Server connected (200 OK)!' }
+                          : { state: 'fail', message: 'Server check failed.' }
+                      );
+                      if (ok) {
+                        reconnectAttemptRef.current = 0;
+                        void startVoiceSession(undefined, false, true, true);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium whitespace-nowrap"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    <span>Save &amp; Connect</span>
+                  </button>
+                </div>
+              </div>
+              {serverTestStatus.state !== 'idle' && (
+                <p
+                  className={`text-[11px] flex items-center gap-1.5 ${
+                    serverTestStatus.state === 'ok'
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : serverTestStatus.state === 'fail'
+                        ? 'text-red-600 dark:text-red-400'
+                        : 'text-sky-600 dark:text-sky-400'
+                  }`}
+                >
+                  {serverTestStatus.state === 'ok' && (
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{serverTestStatus.message}</span>
+                </p>
+              )}
             </div>
           )}
 
@@ -1634,6 +1840,25 @@ export function LiveVoiceView({
 
           {/* Voice Session Controls */}
           <div className="flex flex-wrap items-center justify-center gap-3">
+            {status !== 'active' && status !== 'connecting' && (
+              <button
+                type="button"
+                onClick={() => {
+                  reconnectAttemptRef.current = 0;
+                  manualStopRef.current = false;
+                  needsGestureRef.current = false;
+                  setNeedsGesture(false);
+                  void inputCtxRef.current?.resume().catch(() => {});
+                  void outputCtxRef.current?.resume().catch(() => {});
+                  void startVoiceSession(undefined, false, true, true);
+                }}
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 shadow-[0_0_20px_rgba(14,165,233,0.35)]"
+              >
+                <Mic className="w-4 h-4" />
+                <span>Activate Voice</span>
+              </button>
+            )}
+
             {(status === 'active' || status === 'connecting') && (
               <>
                 <button
@@ -1734,6 +1959,17 @@ export function LiveVoiceView({
               >
                 <Lock className="w-4 h-4" />
                 <span>Lock Screen Mode</span>
+              </button>
+            )}
+
+            {(isNativeCapacitorApp() || backendUnreachable) && (
+              <button
+                type="button"
+                onClick={() => setShowServerConfig((v) => !v)}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-sky-500/25 bg-white dark:bg-[#0E141D] hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-sky-300 text-sm font-medium transition-colors whitespace-nowrap shrink-0"
+              >
+                <Server className="w-4 h-4" />
+                <span>Server URL</span>
               </button>
             )}
           </div>

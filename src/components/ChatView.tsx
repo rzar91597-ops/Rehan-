@@ -372,10 +372,21 @@ export function ChatView({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm')
-        ? 'audio/webm'
-        : 'audio/mp4';
-      const recorder = new MediaRecorder(stream, { mimeType });
+      const candidateMimes = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const supportedMime =
+        typeof MediaRecorder !== 'undefined' &&
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? candidateMimes.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+      const recorder = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
+      const activeMimeType = recorder.mimeType || supportedMime || 'audio/webm';
       audioChunksRef.current = [];
 
       recorder.ondataavailable = (ev) => {
@@ -386,7 +397,7 @@ export function ChatView({
 
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
-        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        const blob = new Blob(audioChunksRef.current, { type: activeMimeType });
         if (blob.size < 400) return;
 
         setIsTranscribing(true);
@@ -405,7 +416,11 @@ export function ChatView({
           const resp = await apiFetch('/api/transcribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ audioBase64, mimeType, ownerVoice }),
+            body: JSON.stringify({
+              audioBase64,
+              mimeType: activeMimeType,
+              ownerVoice,
+            }),
           });
           const data = await resp.json();
           if (!resp.ok) {
@@ -855,7 +870,7 @@ export function ChatView({
                               {act.name === 'diagnose_and_repair_jarvis' && (
                                 <Wrench className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
                               )}
-                              {act.name === 'sing_song' && (
+                              {(act.name === 'sing_song' || act.name === 'control_music') && (
                                 <Music className="w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
                               )}
                               {(act.name === 'delete_chat' || act.name === 'delete_media') && (

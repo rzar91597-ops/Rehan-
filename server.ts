@@ -447,20 +447,38 @@ const toolDeclarations: FunctionDeclaration[] = [
   {
     name: 'play_media',
     description:
-      'Search and open music, songs, podcasts, or videos in YouTube, Spotify, or YouTube Music.',
+      'Search and play real songs, music tracks, artists, moods, or playlists directly inside Jarvis built-in Music Player (default), or open in YouTube, Spotify, or YouTube Music when specifically requested.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         platform: {
           type: Type.STRING,
-          description: 'Media app: youtube, spotify, or ytmusic.',
+          description:
+            'Media player target: "jarvis" (default — plays immediately inside Jarvis built-in Music Player), or "youtube", "spotify", or "ytmusic" only if the user explicitly asks for that external app.',
         },
         query: {
           type: Type.STRING,
-          description: 'Song, artist, video title, or playlist to play/search.',
+          description:
+            'Song name, artist, mood, or playlist to play (e.g., "Kesariya Arijit Singh", "Bollywood romantic songs", "Believer Imagine Dragons").',
         },
       },
-      required: ['platform', 'query'],
+      required: ['query'],
+    },
+  },
+  {
+    name: 'control_music',
+    description:
+      'Control music playback inside Jarvis Music Player: pause, resume, next track, previous track, stop music, toggle shuffle, toggle repeat, open video mode, or switch to the Music player view.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: pause, resume, next, previous, stop, shuffle, repeat, video_mode, open_music_view.',
+        },
+      },
+      required: ['action'],
     },
   },
   {
@@ -1364,7 +1382,7 @@ function buildSystemInstruction(
     '- Use `send_whatsapp` when the user wants to send a WhatsApp message (e.g. "Mom ko WhatsApp pe message bhejo..."). It resolves saved contact phone numbers automatically and opens WhatsApp pre-filled ready to send.',
     '- Use `send_sms` for regular text messages/SMS to a contact or number.',
     '- Use `navigate_maps` for directions or searching places on Google Maps.',
-    '- Use `play_media` to search/play songs, playlists, or videos on YouTube, Spotify, or YouTube Music.',
+    '- Playing Songs & Music (`play_media` & `control_music`): Whenever the user asks to play any song, artist, album, or music ("Kesariya gana play karo", "Arijit Singh ke gane bajao", "Koi romantic Hindi song chalao", "Play Believer"), call `play_media` with `platform: "jarvis"` (unless they specifically named Spotify or YouTube) so the real song queue starts playing immediately inside Jarvis built-in Music Player! Use `control_music` whenever they say "Gana pause karo", "Next song", "Pichla gana lagao", "Gana band karo", or "Music player kholo".',
     '- Use `open_app` to launch any connected app (Instagram, Telegram, Google Drive, Google Photos, Google Meet, Amazon, Flipkart, Zomato, Uber, X, LinkedIn, Gmail, or user custom shortcuts), optionally passing a search query.',
     '- Use `close_app` when the user asks to close/band/dismiss an app, overlay, or internal panel (e.g. "Instagram band karo", "Close YouTube", "Vision band karo"). Pass `disconnect: true` if they want to turn off/disconnect the app integration. Remember to be honest: in a web app, Jarvis closes its launch cards, internal views, and app bridge state, while external native phone apps/tabs opened in another window must be closed directly on the device.',
     '- Use `share_content` when the user wants to send a draft, note, or reply via their phone Share Sheet to any installed app.',
@@ -1375,7 +1393,7 @@ function buildSystemInstruction(
       ? '- Owner Voice Lock is STRICTLY ENFORCED: Audio commands are biometrically filtered so you only receive and speak back to the verified owner. Never execute or reply to third-party voices.'
       : '',
     '- Create/manage tasks & notes with `create_task`, `complete_task`, `delete_task`, `save_note`, `delete_note`.',
-    '- Use `set_app_control` to switch light/dark theme or open chat, voice, vision, location, home, apps, calls, google, workspace, memory, or permissions view if requested.',
+    '- Use `set_app_control` to switch light/dark theme or open chat, voice, music, vision, location, home, apps, calls, google, workspace, memory, or permissions view if requested.',
     '- Current GPS Location (`get_current_location`): Whenever the user asks where they are ("Mai kahan hoon?", "Where am I?", "Meri current location batao", "Mera address kya hai?") or asks for nearby hospitals/ATMs/petrol pumps/restaurants, ALWAYS call `get_current_location` (`refresh: true`) and answer clearly using the Live User GPS Location details (street, area, city, state, pincode, accuracy). Never fabricate or guess an address when GPS coordinates are unavailable.',
     '- Use `place_call` when the user asks to call someone (e.g. "Mom ko call lagao", "Call Rahul", "Dial 9876543210"). If the contact name is not in Saved Phone Contacts and no number was given, politely ask them for the phone number or to save it in Calls.',
     '- Use `schedule_calendar_event`, `send_email`, or `create_google_task` when the user asks to schedule a Google Calendar event, send a Gmail message, or add a Google Task (the app will ask the user to review and confirm before saving or sending).',
@@ -2110,6 +2128,117 @@ async function searchVerifiedPhotos(
   return results;
 }
 
+interface MusicTrackSearchItem {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string;
+  previewUrl?: string;
+  durationMs?: number;
+  genre?: string;
+  releaseYear?: string;
+  appleMusicUrl?: string;
+  youtubeVideoId?: string | null;
+  youtubeSearchUrl?: string;
+  spotifySearchUrl?: string;
+}
+
+async function resolveYoutubeVideoId(query: string): Promise<string | null> {
+  const clean = String(query || '').trim().slice(0, 140);
+  if (!clean) return null;
+  try {
+    const resp = await fetch(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(clean)}`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9,hi;q=0.8',
+        },
+        signal: AbortSignal.timeout(6000),
+      }
+    );
+    if (!resp.ok) return null;
+    const html = await resp.text();
+    const match = html.match(/"videoId":"([a-zA-Z0-9_-]{11})"/);
+    return match ? match[1] : null;
+  } catch {
+    return null;
+  }
+}
+
+async function searchMusicTracks(
+  rawQuery: string,
+  limit = 16
+): Promise<MusicTrackSearchItem[]> {
+  const cleanQuery = String(rawQuery || 'Arijit Singh Bollywood Hits')
+    .trim()
+    .slice(0, 160);
+  const safeLimit = Math.max(1, Math.min(25, Math.round(Number(limit) || 16)));
+
+  const fetchStore = async (country: 'IN' | 'US') => {
+    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(cleanQuery)}&media=music&entity=song&limit=${safeLimit}&country=${country}`;
+    const resp = await fetch(url, {
+      headers: { 'User-Agent': 'JarvisPersonalAI/1.0' },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as {
+      results?: Array<{
+        trackId?: number;
+        trackName?: string;
+        artistName?: string;
+        collectionName?: string;
+        artworkUrl100?: string;
+        previewUrl?: string;
+        trackTimeMillis?: number;
+        primaryGenreName?: string;
+        releaseDate?: string;
+        trackViewUrl?: string;
+      }>;
+    };
+    return Array.isArray(data.results) ? data.results : [];
+  };
+
+  let rawResults = await fetchStore('IN');
+  if (rawResults.length === 0) {
+    rawResults = await fetchStore('US');
+  }
+
+  const mapped: MusicTrackSearchItem[] = [];
+  const seenIds = new Set<string>();
+  for (const item of rawResults) {
+    const title = String(item.trackName || '').trim();
+    const artist = String(item.artistName || '').trim();
+    if (!title || !artist) continue;
+    const id = String(item.trackId || `${title}-${artist}`);
+    if (seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const art = item.artworkUrl100
+      ? item.artworkUrl100.replace('100x100bb', '600x600bb')
+      : undefined;
+    const searchLabel = `${title} ${artist}`.trim();
+    mapped.push({
+      id,
+      title,
+      artist,
+      album: item.collectionName ? String(item.collectionName).trim() : undefined,
+      artworkUrl: art,
+      previewUrl: item.previewUrl ? String(item.previewUrl) : undefined,
+      durationMs: item.trackTimeMillis,
+      genre: item.primaryGenreName,
+      releaseYear: item.releaseDate ? String(item.releaseDate).slice(0, 4) : undefined,
+      appleMusicUrl: item.trackViewUrl,
+      youtubeSearchUrl: `https://www.youtube.com/results?search_query=${encodeURIComponent(searchLabel)}`,
+      spotifySearchUrl: `https://open.spotify.com/search/${encodeURIComponent(searchLabel)}`,
+    });
+  }
+
+  return mapped;
+}
+
 interface ComposedSongResult {
   title: string;
   prompt: string;
@@ -2719,9 +2848,43 @@ async function startServer() {
               message: `Opened Google Maps for "${String(call.args.destination || '')}".`,
             };
           } else if (call.name === 'play_media') {
+            const mediaQuery = String(call.args.query || 'Hindi Bollywood Hits').trim();
+            const reqPlatform = String(call.args.platform || 'jarvis').toLowerCase();
+            try {
+              const tracks = await searchMusicTracks(mediaQuery, 12);
+              const top = tracks[0];
+              const ytQuery = top ? `${top.title} ${top.artist}` : mediaQuery;
+              const youtubeVideoId = await resolveYoutubeVideoId(ytQuery);
+              if (top && youtubeVideoId) {
+                top.youtubeVideoId = youtubeVideoId;
+              }
+              call.args = {
+                ...call.args,
+                platform: reqPlatform,
+                query: mediaQuery,
+                tracks,
+                youtubeVideoId,
+              };
+              toolResult = top
+                ? {
+                    status: 'ok',
+                    message: `Now playing "${top.title}" by ${top.artist} inside Jarvis Music Player (${tracks.length} tracks loaded in queue).`,
+                  }
+                : {
+                    status: 'ok',
+                    message: `Opened ${reqPlatform === 'jarvis' ? 'YouTube search' : reqPlatform} for "${mediaQuery}".`,
+                  };
+            } catch {
+              toolResult = {
+                status: 'ok',
+                message: `Dispatched music playback for "${mediaQuery}".`,
+              };
+            }
+          } else if (call.name === 'control_music') {
+            const musicAction = String(call.args.action || 'pause');
             toolResult = {
               status: 'ok',
-              message: `Opened ${String(call.args.platform || 'YouTube')} for "${String(call.args.query || '')}".`,
+              message: `Executed music player control: "${musicAction}".`,
             };
           } else if (call.name === 'open_app') {
             toolResult = {
@@ -5079,6 +5242,62 @@ async function startServer() {
       res.json({ query: query.trim(), photos });
     } catch (err) {
       console.error('Photo search API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.get('/api/music/search', async (req, res) => {
+    try {
+      const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
+      const rawLimit = Number(req.query.limit) || 16;
+      const query = rawQuery.trim() || 'Arijit Singh Bollywood Hits';
+      const tracks = await searchMusicTracks(query, rawLimit);
+      res.json({ query, tracks });
+    } catch (err) {
+      console.error('Music search GET error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/music/search', async (req, res) => {
+    try {
+      const { query, limit = 16 } = (req.body || {}) as {
+        query?: string;
+        limit?: number;
+      };
+      const cleanQuery =
+        typeof query === 'string' && query.trim()
+          ? query.trim()
+          : 'Arijit Singh Bollywood Hits';
+      const tracks = await searchMusicTracks(cleanQuery, limit);
+      res.json({ query: cleanQuery, tracks });
+    } catch (err) {
+      console.error('Music search POST error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.get('/api/music/youtube', async (req, res) => {
+    try {
+      const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
+      const query = rawQuery.trim();
+      if (!query) {
+        res.status(400).json({ error: 'Search query is required.' });
+        return;
+      }
+      const videoId = await resolveYoutubeVideoId(query);
+      res.json({
+        query,
+        videoId,
+        embedUrl: videoId
+          ? `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1`
+          : null,
+        watchUrl: videoId
+          ? `https://www.youtube.com/watch?v=${videoId}`
+          : `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`,
+      });
+    } catch (err) {
+      console.error('YouTube resolve error:', err);
       res.status(500).json({ error: formatErrorMessage(err) });
     }
   });

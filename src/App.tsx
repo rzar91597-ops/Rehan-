@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from './lib/apiBase';
 import { AudioLines, Lock, Mic, MicOff, Monitor, MonitorOff, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
-import { Header } from './components/Header';
+import { BottomNavTabs, Header } from './components/Header';
 import { ChatView } from './components/ChatView';
 import { LiveVoiceView, type VoiceHudState } from './components/LiveVoiceView';
 import { LockScreenOverlay } from './components/LockScreenOverlay';
@@ -20,6 +20,8 @@ import { PermissionsView } from './components/PermissionsView';
 import { PermissionPromptDialog } from './components/PermissionPromptDialog';
 import { ScreenControlOverlay } from './components/ScreenControlOverlay';
 import { AppLaunchOverlay } from './components/AppLaunchOverlay';
+import { MusicView } from './components/MusicView';
+import { MusicPlayerBar } from './components/MusicPlayerBar';
 import {
   GoogleConfirmDialog,
   type PendingGoogleAction,
@@ -128,6 +130,7 @@ import type {
   LanguageMode,
   LocationSnapshot,
   MemoryItem,
+  MusicTrack,
   NoteItem,
   PendingAppLaunch,
   PendingPermissionPrompt,
@@ -353,6 +356,30 @@ export default function App() {
   const [locationError, setLocationError] = useState<string | null>(null);
   const [liveTrackingEnabled, setLiveTrackingEnabled] = useState(false);
 
+  // Built-in Jarvis Music Player state
+  const [musicQueue, setMusicQueue] = useState<MusicTrack[]>([]);
+  const [musicCurrentIndex, setMusicCurrentIndex] = useState(-1);
+  const [favoriteTracks, setFavoriteTracks] = usePersistentState<MusicTrack[]>(
+    'jarvis_favorite_tracks_v1',
+    []
+  );
+  const [isMusicPlaying, setIsMusicPlaying] = useState(false);
+  const [isMusicSearching, setIsMusicSearching] = useState(false);
+  const [musicSearchError, setMusicSearchError] = useState<string | null>(null);
+  const [musicQueryLabel, setMusicQueryLabel] = useState('');
+  const [musicCurrentTime, setMusicCurrentTime] = useState(0);
+  const [musicDuration, setMusicDuration] = useState(0);
+  const [musicVolume, setMusicVolume] = useState(0.85);
+  const [isMusicShuffled, setIsMusicShuffled] = useState(false);
+  const [musicRepeatMode, setMusicRepeatMode] = useState<'off' | 'all' | 'one'>('off');
+  const [musicVideoOpen, setMusicVideoOpen] = useState(false);
+  const [activeYoutubeVideoId, setActiveYoutubeVideoId] = useState<string | null>(null);
+  const musicAudioRef = useRef<HTMLAudioElement | null>(null);
+  const musicQueueRef = useRef<MusicTrack[]>([]);
+  const musicIndexRef = useRef(-1);
+  const musicShuffledRef = useRef(false);
+  const musicRepeatRef = useRef<'off' | 'all' | 'one'>('off');
+
   const abortControllerRef = useRef<AbortController | null>(null);
   const currentLocationRef = useRef(currentLocation);
   const lastGeocodeCoordsRef = useRef<{
@@ -389,6 +416,272 @@ export default function App() {
   useEffect(() => {
     smartHubSecretsRef.current = smartHubSecrets;
   }, [smartHubSecrets]);
+
+  useEffect(() => {
+    musicQueueRef.current = musicQueue;
+  }, [musicQueue]);
+
+  useEffect(() => {
+    musicIndexRef.current = musicCurrentIndex;
+  }, [musicCurrentIndex]);
+
+  useEffect(() => {
+    musicShuffledRef.current = isMusicShuffled;
+  }, [isMusicShuffled]);
+
+  useEffect(() => {
+    musicRepeatRef.current = musicRepeatMode;
+  }, [musicRepeatMode]);
+
+  const currentMusicTrack =
+    musicCurrentIndex >= 0 && musicCurrentIndex < musicQueue.length
+      ? musicQueue[musicCurrentIndex]
+      : null;
+
+  const ensureMusicAudio = useCallback(() => {
+    if (!musicAudioRef.current) {
+      const audio = new Audio();
+      audio.preload = 'auto';
+      audio.volume = musicVolume;
+      musicAudioRef.current = audio;
+    }
+    return musicAudioRef.current;
+  }, []);
+
+  const syncMusicMediaSession = useCallback(
+    (track: MusicTrack | null, playing: boolean) => {
+      if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) return;
+      if (!track) return;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.title,
+          artist: track.artist,
+          album: track.album || 'JARVIS Music',
+          artwork: track.artworkUrl
+            ? [{ src: track.artworkUrl, sizes: '600x600', type: 'image/jpeg' }]
+            : [],
+        });
+        navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+      } catch {
+        // Ignore MediaSession errors on unsupported platforms
+      }
+    },
+    []
+  );
+
+  const playMusicTrackAt = useCallback(
+    (track: MusicTrack, list: MusicTrack[], index: number, autoPlay = true) => {
+      setMusicQueue(list);
+      setMusicCurrentIndex(index);
+      musicQueueRef.current = list;
+      musicIndexRef.current = index;
+      setMusicSearchError(null);
+      setActiveYoutubeVideoId(track.youtubeVideoId ?? null);
+
+      const audio = ensureMusicAudio();
+      if (track.previewUrl) {
+        audio.src = track.previewUrl;
+        audio.currentTime = 0;
+        setMusicCurrentTime(0);
+        setMusicDuration(track.durationMs ? Math.min(30, track.durationMs / 1000) : 30);
+        if (autoPlay) {
+          void audio
+            .play()
+            .then(() => {
+              setIsMusicPlaying(true);
+              syncMusicMediaSession(track, true);
+            })
+            .catch(() => {
+              setIsMusicPlaying(false);
+            });
+        } else {
+          setIsMusicPlaying(false);
+        }
+      } else {
+        audio.pause();
+        setIsMusicPlaying(false);
+      }
+
+      if (!track.youtubeVideoId) {
+        void apiFetch(
+          `/api/music/youtube?q=${encodeURIComponent(`${track.title} ${track.artist}`)}`
+        )
+          .then((r) => (r.ok ? r.json() : null))
+          .then((data: { videoId?: string | null } | null) => {
+            if (data?.videoId && musicQueueRef.current[musicIndexRef.current]?.id === track.id) {
+              setActiveYoutubeVideoId(data.videoId);
+            }
+          })
+          .catch(() => {});
+      }
+    },
+    [ensureMusicAudio, syncMusicMediaSession]
+  );
+
+  const playNextTrack = useCallback(() => {
+    const q = musicQueueRef.current;
+    if (q.length === 0) return;
+    const cur = musicIndexRef.current;
+    let nextIdx = cur + 1;
+    if (musicShuffledRef.current && q.length > 1) {
+      do {
+        nextIdx = Math.floor(Math.random() * q.length);
+      } while (nextIdx === cur);
+    } else if (nextIdx >= q.length) {
+      nextIdx = 0;
+    }
+    playMusicTrackAt(q[nextIdx], q, nextIdx, true);
+  }, [playMusicTrackAt]);
+
+  const playPreviousTrack = useCallback(() => {
+    const q = musicQueueRef.current;
+    if (q.length === 0) return;
+    const cur = musicIndexRef.current;
+    const prevIdx = cur <= 0 ? q.length - 1 : cur - 1;
+    playMusicTrackAt(q[prevIdx], q, prevIdx, true);
+  }, [playMusicTrackAt]);
+
+  const toggleMusicPlayPause = useCallback(() => {
+    const audio = ensureMusicAudio();
+    const curTrack = musicQueueRef.current[musicIndexRef.current] || null;
+    if (!curTrack) return;
+    if (!audio.paused) {
+      audio.pause();
+      setIsMusicPlaying(false);
+      syncMusicMediaSession(curTrack, false);
+      return;
+    }
+    if (!audio.src && curTrack.previewUrl) {
+      audio.src = curTrack.previewUrl;
+    }
+    void audio
+      .play()
+      .then(() => {
+        setIsMusicPlaying(true);
+        syncMusicMediaSession(curTrack, true);
+      })
+      .catch(() => {
+        setIsMusicPlaying(false);
+      });
+  }, [ensureMusicAudio, syncMusicMediaSession]);
+
+  const stopAndCloseMusic = useCallback(() => {
+    if (musicAudioRef.current) {
+      musicAudioRef.current.pause();
+      musicAudioRef.current.removeAttribute('src');
+    }
+    setIsMusicPlaying(false);
+    setMusicVideoOpen(false);
+    setMusicCurrentIndex(-1);
+    setMusicCurrentTime(0);
+    setMusicDuration(0);
+  }, []);
+
+  const searchAndPlayMusic = useCallback(
+    async (
+      query: string,
+      options?: {
+        autoPlay?: boolean;
+        preloadedTracks?: MusicTrack[];
+        preloadedYoutubeId?: string | null;
+      }
+    ): Promise<MusicTrack[]> => {
+      const cleanQuery = query.trim() || 'Arijit Singh Bollywood Hits';
+      const autoPlay = options?.autoPlay !== false;
+      setMusicQueryLabel(cleanQuery);
+      setMusicSearchError(null);
+
+      if (options?.preloadedTracks && options.preloadedTracks.length > 0) {
+        const tracks = options.preloadedTracks;
+        if (options.preloadedYoutubeId && tracks[0]) {
+          tracks[0] = { ...tracks[0], youtubeVideoId: options.preloadedYoutubeId };
+        }
+        playMusicTrackAt(tracks[0], tracks, 0, autoPlay);
+        return tracks;
+      }
+
+      setIsMusicSearching(true);
+      try {
+        const resp = await apiFetch('/api/music/search', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ query: cleanQuery, limit: 16 }),
+        });
+        const data = (await resp.json()) as {
+          tracks?: MusicTrack[];
+          error?: string;
+        };
+        if (!resp.ok) {
+          throw new Error(data.error || 'Music search failed.');
+        }
+        const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+        if (tracks.length === 0) {
+          setMusicSearchError(`"${cleanQuery}" ke liye koi song nahi mila. Doosra naam try karein.`);
+          return [];
+        }
+        playMusicTrackAt(tracks[0], tracks, 0, autoPlay);
+        return tracks;
+      } catch (err) {
+        setMusicSearchError(
+          err instanceof Error ? err.message : 'Unable to load music tracks.'
+        );
+        return [];
+      } finally {
+        setIsMusicSearching(false);
+      }
+    },
+    [playMusicTrackAt]
+  );
+
+  useEffect(() => {
+    const audio = ensureMusicAudio();
+    const onTime = () => setMusicCurrentTime(audio.currentTime || 0);
+    const onMeta = () => setMusicDuration(audio.duration || 30);
+    const onPlay = () => setIsMusicPlaying(true);
+    const onPause = () => setIsMusicPlaying(false);
+    const onEnded = () => {
+      const q = musicQueueRef.current;
+      const cur = musicIndexRef.current;
+      if (musicRepeatRef.current === 'one' && q[cur]) {
+        audio.currentTime = 0;
+        void audio.play().catch(() => {});
+        return;
+      }
+      if (q.length > 1 || musicRepeatRef.current === 'all') {
+        if (cur < q.length - 1 || musicRepeatRef.current === 'all' || musicShuffledRef.current) {
+          playNextTrack();
+          return;
+        }
+      }
+      setIsMusicPlaying(false);
+    };
+
+    audio.addEventListener('timeupdate', onTime);
+    audio.addEventListener('loadedmetadata', onMeta);
+    audio.addEventListener('play', onPlay);
+    audio.addEventListener('pause', onPause);
+    audio.addEventListener('ended', onEnded);
+
+    return () => {
+      audio.removeEventListener('timeupdate', onTime);
+      audio.removeEventListener('loadedmetadata', onMeta);
+      audio.removeEventListener('play', onPlay);
+      audio.removeEventListener('pause', onPause);
+      audio.removeEventListener('ended', onEnded);
+    };
+  }, [ensureMusicAudio, playNextTrack]);
+
+  useEffect(() => {
+    if (musicAudioRef.current) {
+      musicAudioRef.current.volume = musicVolume;
+    }
+  }, [musicVolume]);
+
+  useEffect(() => {
+    if (activeView === 'music' && musicQueue.length === 0 && !isMusicSearching) {
+      void searchAndPlayMusic('Arijit Singh Bollywood Hits', { autoPlay: false });
+    }
+  }, [activeView, musicQueue.length, isMusicSearching, searchAndPlayMusic]);
 
   useEffect(() => {
     externalBridgeConfigRef.current = externalBridgeConfig;
@@ -2129,59 +2422,132 @@ export default function App() {
       return `Google Maps · "${destination}"`;
     }
     if (name === 'play_media') {
-      const rawPlatform = String(args.platform || 'youtube').toLowerCase();
-      const platform: 'youtube' | 'spotify' | 'ytmusic' =
-        rawPlatform === 'spotify'
-          ? 'spotify'
-          : rawPlatform === 'ytmusic' || rawPlatform === 'yt_music'
-            ? 'ytmusic'
-            : 'youtube';
-      const appId =
-        platform === 'spotify'
-          ? 'spotify'
-          : platform === 'ytmusic'
-            ? 'yt_music'
-            : 'youtube';
-      const appEntry = connectedApps.find((a) => a.id === appId);
-      if (appEntry && !appEntry.enabled) {
-        return `${appEntry.name} is paused in Apps — enable it first.`;
-      }
-      const query = String(args.query || '').trim();
-      const url = buildMediaUrl(platform, query);
-      const nativeUrl =
-        platform === 'spotify'
-          ? query
-            ? `spotify:search:${encodeURIComponent(query)}`
-            : 'spotify:'
-          : platform === 'youtube'
-            ? query
-              ? `vnd.youtube://results?search_query=${encodeURIComponent(query)}`
-              : 'vnd.youtube://'
-            : undefined;
-      const appName =
-        platform === 'spotify'
-          ? 'Spotify'
-          : platform === 'ytmusic'
-            ? 'YouTube Music'
-            : 'YouTube';
-      args.launchUrl = url;
-      args.isDirectProtocol = false;
-      triggerAppAnchor(url);
-      setPendingAppLaunch({
-        id: crypto.randomUUID(),
-        appId,
-        appName,
-        actionLabel: query ? `Play on ${appName}` : `Open ${appName}`,
-        detail: query || `Launch ${appName}`,
-        url,
-        nativeUrl,
-        category: 'media',
-        isDirectProtocol: false,
-        shareTitle: query || appName,
-        shareText: url,
-        createdAt: Date.now(),
+      const rawPlatform = String(args.platform || 'jarvis').toLowerCase();
+      const query = String(args.query || 'Arijit Singh Hindi Hits').trim();
+      const preloadedTracks = Array.isArray(args.tracks)
+        ? (args.tracks as MusicTrack[])
+        : undefined;
+      const preloadedYoutubeId =
+        typeof args.youtubeVideoId === 'string' ? args.youtubeVideoId : null;
+
+      void searchAndPlayMusic(query, {
+        autoPlay: true,
+        preloadedTracks,
+        preloadedYoutubeId,
       });
-      return `${appName} · "${query || 'Home'}"`;
+
+      if (
+        rawPlatform === 'spotify' ||
+        rawPlatform === 'ytmusic' ||
+        rawPlatform === 'yt_music' ||
+        rawPlatform === 'youtube'
+      ) {
+        const platform: 'youtube' | 'spotify' | 'ytmusic' =
+          rawPlatform === 'spotify'
+            ? 'spotify'
+            : rawPlatform === 'ytmusic' || rawPlatform === 'yt_music'
+              ? 'ytmusic'
+              : 'youtube';
+        const appId =
+          platform === 'spotify'
+            ? 'spotify'
+            : platform === 'ytmusic'
+              ? 'yt_music'
+              : 'youtube';
+        const appEntry = connectedApps.find((a) => a.id === appId);
+        if (appEntry && !appEntry.enabled) {
+          return `${appEntry.name} is paused in Apps — playing inside Jarvis Music instead.`;
+        }
+        const url = buildMediaUrl(platform, query);
+        const nativeUrl =
+          platform === 'spotify'
+            ? query
+              ? `spotify:search:${encodeURIComponent(query)}`
+              : 'spotify:'
+            : platform === 'youtube'
+              ? query
+                ? `vnd.youtube://results?search_query=${encodeURIComponent(query)}`
+                : 'vnd.youtube://'
+              : undefined;
+        const appName =
+          platform === 'spotify'
+            ? 'Spotify'
+            : platform === 'ytmusic'
+              ? 'YouTube Music'
+              : 'YouTube';
+        args.launchUrl = url;
+        args.isDirectProtocol = false;
+        triggerAppAnchor(url);
+        setPendingAppLaunch({
+          id: crypto.randomUUID(),
+          appId,
+          appName,
+          actionLabel: query ? `Play on ${appName}` : `Open ${appName}`,
+          detail: query || `Launch ${appName}`,
+          url,
+          nativeUrl,
+          category: 'media',
+          isDirectProtocol: false,
+          shareTitle: query || appName,
+          shareText: url,
+          createdAt: Date.now(),
+        });
+        return `Playing "${query}" in Jarvis & ${appName}`;
+      }
+
+      const firstMatched = preloadedTracks?.[0];
+      return firstMatched
+        ? `Playing "${firstMatched.title}" · ${firstMatched.artist}`
+        : `Playing "${query || 'Music'}" in Jarvis Music`;
+    }
+    if (name === 'control_music') {
+      const action = String(args.action || 'pause').toLowerCase();
+      if (action === 'pause') {
+        if (musicAudioRef.current && !musicAudioRef.current.paused) {
+          musicAudioRef.current.pause();
+        }
+        setIsMusicPlaying(false);
+        return 'Music paused';
+      }
+      if (action === 'resume' || action === 'play') {
+        if (musicQueueRef.current.length === 0) {
+          void searchAndPlayMusic('Arijit Singh Bollywood Hits', { autoPlay: true });
+          return 'Started music playback';
+        }
+        if (musicAudioRef.current?.paused) {
+          toggleMusicPlayPause();
+        }
+        return 'Resumed music playback';
+      }
+      if (action === 'next' || action === 'skip') {
+        playNextTrack();
+        return 'Skipped to next song';
+      }
+      if (action === 'previous' || action === 'prev' || action === 'back') {
+        playPreviousTrack();
+        return 'Playing previous song';
+      }
+      if (action === 'stop' || action === 'close') {
+        stopAndCloseMusic();
+        return 'Stopped music player';
+      }
+      if (action === 'shuffle') {
+        setIsMusicShuffled((s) => !s);
+        return 'Toggled music shuffle';
+      }
+      if (action === 'repeat') {
+        setMusicRepeatMode((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
+        return 'Updated music repeat mode';
+      }
+      if (action === 'video_mode' || action === 'video') {
+        setMusicVideoOpen(true);
+        return 'Opened full song video player';
+      }
+      if (action === 'open_music_view') {
+        setActiveView('music');
+        return 'Opened Music deck';
+      }
+      return `Music control · ${action}`;
     }
     if (name === 'open_app') {
       const appQuery = String(args.appName || '').trim();
@@ -2515,6 +2881,7 @@ export default function App() {
         const validViews: ViewMode[] = [
           'chat',
           'voice',
+          'music',
           'vision',
           'location',
           'home',
@@ -4145,23 +4512,25 @@ export default function App() {
       ? activeConversation?.title || profile.assistantName || 'Jarvis'
       : activeView === 'voice'
         ? `${profile.assistantName || 'Jarvis'} · Live Voice`
-        : activeView === 'vision'
-          ? 'Vision & Neural CV'
-          : activeView === 'location'
-            ? 'Live GPS Location'
-            : activeView === 'home'
-              ? 'Smart Home & IoT'
-              : activeView === 'apps'
-                ? 'Connected Apps'
-                : activeView === 'calls'
-                  ? 'Calls & Contacts'
-                  : activeView === 'google'
-                    ? 'Google Workspace'
-                    : activeView === 'workspace'
-                      ? 'Tasks & Notes'
-                      : activeView === 'permissions'
-                        ? 'Security & Permissions'
-                        : 'Memory & Persona';
+        : activeView === 'music'
+          ? 'JARVIS Music Player'
+          : activeView === 'vision'
+            ? 'Vision & Neural CV'
+            : activeView === 'location'
+              ? 'Live GPS Location'
+              : activeView === 'home'
+                ? 'Smart Home & IoT'
+                : activeView === 'apps'
+                  ? 'Connected Apps'
+                  : activeView === 'calls'
+                    ? 'Calls & Contacts'
+                    : activeView === 'google'
+                      ? 'Google Workspace'
+                      : activeView === 'workspace'
+                        ? 'Tasks & Notes'
+                        : activeView === 'permissions'
+                          ? 'Security & Permissions'
+                          : 'Memory & Persona';
 
   const googleWorkspaceSnapshot: GoogleWorkspaceSnapshot | undefined =
     !needsGoogleAuth
@@ -4182,7 +4551,7 @@ export default function App() {
     systemPermissions.find((p) => p.id === 'geolocation')?.accessLevel || 'allow';
 
   return (
-    <div className="h-screen w-screen overflow-hidden flex hud-canvas text-zinc-900 dark:text-zinc-100">
+    <div className="h-screen supports-[height:100dvh]:h-[100dvh] w-screen overflow-hidden flex hud-canvas text-zinc-900 dark:text-zinc-100">
       <Sidebar
         conversations={conversations}
         activeConversationId={activeConversationId}
@@ -4203,184 +4572,10 @@ export default function App() {
 
       <div className="flex-1 flex flex-col min-w-0 h-full">
         <Header
-          activeView={activeView}
-          onChangeView={setActiveView}
           contextTitle={contextTitle}
-          openTasksCount={openTasksCount}
-          memoryCount={memories.length}
           onNewChat={handleNewChat}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
         />
-
-        {activeView !== 'voice' &&
-          (profile.alwaysActive !== false || voiceHudState.status !== 'idle') && (
-            <div className="h-9 shrink-0 px-4 sm:px-6 border-b border-zinc-200/80 dark:border-sky-500/20 bg-white/80 dark:bg-[#070E18]/90 backdrop-blur-md flex items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0">
-                <JarvisCore
-                  size="xs"
-                  micLevel={voiceHudState.micLevel}
-                  aiLevel={voiceHudState.aiLevel}
-                  active={voiceHudState.status === 'active'}
-                  label={profile.assistantName || 'Jarvis'}
-                  onClick={() => setActiveView('voice')}
-                />
-                <span className="font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 truncate">
-                  {voiceHudState.voiceGateStatus === 'rejected'
-                    ? 'Other voice blocked · Owner only'
-                    : voiceHudState.voiceGateStatus === 'verifying'
-                      ? 'Verifying owner voice...'
-                      : voiceHudState.status === 'active'
-                        ? voiceHudState.aiLevel > 0.05
-                          ? `${profile.assistantName || 'Jarvis'} speaking`
-                          : voiceHudState.isMuted
-                            ? 'Always Active · Muted'
-                            : profile.voiceLockEnabled && profile.ownerVoicePrint
-                              ? 'My Voice Only · Listening'
-                              : 'Always Active · Listening'
-                        : voiceHudState.needsGesture
-                          ? 'Always Active · Tap Activate'
-                          : voiceHudState.isReconnecting ||
-                              voiceHudState.status === 'connecting'
-                            ? 'Reconnecting live voice...'
-                            : voiceHudState.status === 'error'
-                              ? 'Voice paused · Tap Activate'
-                              : 'Always Active · Standby'}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (profile.ownerVoicePrint?.audioBase64) {
-                      setProfile((p) => ({
-                        ...p,
-                        voiceLockEnabled: !p.voiceLockEnabled,
-                      }));
-                    } else {
-                      setActiveView('voice');
-                    }
-                  }}
-                  title={
-                    profile.ownerVoicePrint
-                      ? profile.voiceLockEnabled
-                        ? 'Owner Voice Lock ON (Sirf aapki awaaz sunega) — Tap to pause'
-                        : 'Owner Voice Lock OFF — Tap to enable'
-                      : 'Set up My Voice Only lock (4.5s)'
-                  }
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                    voiceHudState.voiceGateStatus === 'rejected'
-                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : profile.voiceLockEnabled && profile.ownerVoicePrint
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
-                        : 'border-zinc-200 dark:border-sky-500/25 text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10'
-                  }`}
-                >
-                  {voiceHudState.voiceGateStatus === 'rejected' ? (
-                    <>
-                      <ShieldAlert className="w-3 h-3" />
-                      <span className="hidden sm:inline">Blocked</span>
-                    </>
-                  ) : (
-                    <>
-                      <ShieldCheck className="w-3 h-3" />
-                      <span className="hidden sm:inline">
-                        {profile.ownerVoicePrint
-                          ? profile.voiceLockEnabled
-                            ? 'My Voice'
-                            : 'Lock Off'
-                          : 'Voice Lock'}
-                      </span>
-                    </>
-                  )}
-                </button>
-
-                {voiceHudState.status === 'active' ? (
-                  <button
-                    type="button"
-                    onClick={() => setVoiceMuteTick((t) => t + 1)}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      voiceHudState.isMuted
-                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300'
-                        : 'border-zinc-200 dark:border-sky-500/30 bg-zinc-50 dark:bg-sky-500/10 text-zinc-700 dark:text-sky-200 hover:bg-zinc-100 dark:hover:bg-sky-500/20'
-                    }`}
-                  >
-                    {voiceHudState.isMuted ? (
-                      <>
-                        <MicOff className="w-3 h-3" />
-                        <span>Unmute</span>
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="w-3 h-3" />
-                        <span>Mute</span>
-                      </>
-                    )}
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setVoiceActivateTick((t) => t + 1)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-medium transition-colors whitespace-nowrap"
-                  >
-                    <Mic className="w-3 h-3" />
-                    <span>Activate</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    screenShare.isSharing
-                      ? screenShare.stopScreenShare()
-                      : void screenShare.startScreenShare()
-                  }
-                  disabled={screenPolicyLevel === 'deny'}
-                  title={
-                    screenShare.isSharing
-                      ? 'Stop live screen share'
-                      : 'Give Jarvis screen access'
-                  }
-                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
-                    screenShare.isSharing
-                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
-                      : 'text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10'
-                  }`}
-                >
-                  {screenShare.isSharing ? (
-                    <>
-                      <MonitorOff className="w-3 h-3" />
-                      <span className="hidden sm:inline">Screen Live</span>
-                    </>
-                  ) : (
-                    <>
-                      <Monitor className="w-3 h-3" />
-                      <span className="hidden sm:inline">Share Screen</span>
-                    </>
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setLockScreenOpen(true)}
-                  title="Open OLED Lock Screen Mode"
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10 transition-colors whitespace-nowrap"
-                >
-                  <Lock className="w-3 h-3" />
-                  <span className="hidden sm:inline">Lock HUD</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setActiveView('voice')}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 transition-colors whitespace-nowrap"
-                >
-                  <AudioLines className="w-3 h-3" />
-                  <span>Voice</span>
-                </button>
-              </div>
-            </div>
-          )}
 
         {screenShare.error && (
           <div className="px-4 sm:px-6 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300 shrink-0">
@@ -4499,6 +4694,57 @@ export default function App() {
             }
             onToolAction={executeToolAction}
             onUpdateProfile={setProfile}
+          />
+        )}
+
+        {activeView === 'music' && (
+          <MusicView
+            queue={musicQueue}
+            currentIndex={musicCurrentIndex}
+            currentTrack={currentMusicTrack}
+            favorites={favoriteTracks}
+            isPlaying={isMusicPlaying}
+            isSearching={isMusicSearching}
+            searchError={musicSearchError}
+            queryLabel={musicQueryLabel}
+            currentTime={musicCurrentTime}
+            duration={musicDuration}
+            volume={musicVolume}
+            isShuffled={isMusicShuffled}
+            repeatMode={musicRepeatMode}
+            activeYoutubeVideoId={activeYoutubeVideoId}
+            onSearch={(q) => void searchAndPlayMusic(q, { autoPlay: true })}
+            onSelectTrack={(track, list, idx) =>
+              playMusicTrackAt(track, list, idx, true)
+            }
+            onTogglePlay={toggleMusicPlayPause}
+            onNext={playNextTrack}
+            onPrevious={playPreviousTrack}
+            onSeek={(sec) => {
+              if (musicAudioRef.current) {
+                musicAudioRef.current.currentTime = sec;
+                setMusicCurrentTime(sec);
+              }
+            }}
+            onVolumeChange={setMusicVolume}
+            onToggleShuffle={() => setIsMusicShuffled((s) => !s)}
+            onCycleRepeat={() =>
+              setMusicRepeatMode((r) =>
+                r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'
+              )
+            }
+            onToggleFavorite={(track) =>
+              setFavoriteTracks((prev) =>
+                prev.some((f) => f.id === track.id)
+                  ? prev.filter((f) => f.id !== track.id)
+                  : [track, ...prev]
+              )
+            }
+            onOpenVideo={() => setMusicVideoOpen(true)}
+            onSingAiSong={() => {
+              setActiveView('chat');
+              void handleSingSong('A soulful Bollywood romantic melody');
+            }}
           />
         )}
 
@@ -4784,6 +5030,200 @@ export default function App() {
             onClearIncidents={clearJarvisIncidents}
           />
         )}
+
+        {/* Bottom HUD Dock: Live Voice Strip + Workspace View Tabs */}
+        {activeView !== 'voice' &&
+          (profile.alwaysActive !== false || voiceHudState.status !== 'idle') && (
+            <div className="min-h-9 shrink-0 px-3 sm:px-6 py-1 border-t border-zinc-200/80 dark:border-sky-500/20 bg-white/85 dark:bg-[#070E18]/95 backdrop-blur-md flex items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 min-w-0">
+                <JarvisCore
+                  size="xs"
+                  micLevel={voiceHudState.micLevel}
+                  aiLevel={voiceHudState.aiLevel}
+                  active={voiceHudState.status === 'active'}
+                  label={profile.assistantName || 'Jarvis'}
+                  onClick={() => setActiveView('voice')}
+                />
+                <span className="font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 truncate">
+                  {voiceHudState.voiceGateStatus === 'rejected'
+                    ? 'Other voice blocked · Owner only'
+                    : voiceHudState.voiceGateStatus === 'verifying'
+                      ? 'Verifying owner voice...'
+                      : voiceHudState.status === 'active'
+                        ? voiceHudState.aiLevel > 0.05
+                          ? `${profile.assistantName || 'Jarvis'} speaking`
+                          : voiceHudState.isMuted
+                            ? 'Always Active · Muted'
+                            : profile.voiceLockEnabled && profile.ownerVoicePrint
+                              ? 'My Voice Only · Listening'
+                              : 'Always Active · Listening'
+                        : voiceHudState.needsGesture
+                          ? 'Always Active · Tap Activate'
+                          : voiceHudState.isReconnecting ||
+                              voiceHudState.status === 'connecting'
+                            ? 'Reconnecting live voice...'
+                            : voiceHudState.status === 'error'
+                              ? 'Voice paused · Tap Activate'
+                              : 'Always Active · Standby'}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0 overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (profile.ownerVoicePrint?.audioBase64) {
+                      setProfile((p) => ({
+                        ...p,
+                        voiceLockEnabled: !p.voiceLockEnabled,
+                      }));
+                    } else {
+                      setActiveView('voice');
+                    }
+                  }}
+                  title={
+                    profile.ownerVoicePrint
+                      ? profile.voiceLockEnabled
+                        ? 'Owner Voice Lock ON (Sirf aapki awaaz sunega) — Tap to pause'
+                        : 'Owner Voice Lock OFF — Tap to enable'
+                      : 'Set up My Voice Only lock (4.5s)'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    voiceHudState.voiceGateStatus === 'rejected'
+                      ? 'border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                      : profile.voiceLockEnabled && profile.ownerVoicePrint
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                        : 'border-zinc-200 dark:border-sky-500/25 text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10'
+                  }`}
+                >
+                  {voiceHudState.voiceGateStatus === 'rejected' ? (
+                    <>
+                      <ShieldAlert className="w-3 h-3" />
+                      <span className="hidden sm:inline">Blocked</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShieldCheck className="w-3 h-3" />
+                      <span className="hidden sm:inline">
+                        {profile.ownerVoicePrint
+                          ? profile.voiceLockEnabled
+                            ? 'My Voice'
+                            : 'Lock Off'
+                          : 'Voice Lock'}
+                      </span>
+                    </>
+                  )}
+                </button>
+
+                {voiceHudState.status === 'active' ? (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceMuteTick((t) => t + 1)}
+                    className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      voiceHudState.isMuted
+                        ? 'border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300'
+                        : 'border-zinc-200 dark:border-sky-500/30 bg-zinc-50 dark:bg-sky-500/10 text-zinc-700 dark:text-sky-200 hover:bg-zinc-100 dark:hover:bg-sky-500/20'
+                    }`}
+                  >
+                    {voiceHudState.isMuted ? (
+                      <>
+                        <MicOff className="w-3 h-3" />
+                        <span>Unmute</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-3 h-3" />
+                        <span>Mute</span>
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setVoiceActivateTick((t) => t + 1)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-medium transition-colors whitespace-nowrap"
+                  >
+                    <Mic className="w-3 h-3" />
+                    <span>Activate</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    screenShare.isSharing
+                      ? screenShare.stopScreenShare()
+                      : void screenShare.startScreenShare()
+                  }
+                  disabled={screenPolicyLevel === 'deny'}
+                  title={
+                    screenShare.isSharing
+                      ? 'Stop live screen share'
+                      : 'Give Jarvis screen access'
+                  }
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${
+                    screenShare.isSharing
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
+                      : 'text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10'
+                  }`}
+                >
+                  {screenShare.isSharing ? (
+                    <>
+                      <MonitorOff className="w-3 h-3" />
+                      <span className="hidden sm:inline">Screen Live</span>
+                    </>
+                  ) : (
+                    <>
+                      <Monitor className="w-3 h-3" />
+                      <span className="hidden sm:inline">Share Screen</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setLockScreenOpen(true)}
+                  title="Open OLED Lock Screen Mode"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10 transition-colors whitespace-nowrap"
+                >
+                  <Lock className="w-3 h-3" />
+                  <span className="hidden sm:inline">Lock HUD</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setActiveView('voice')}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 transition-colors whitespace-nowrap"
+                >
+                  <AudioLines className="w-3 h-3" />
+                  <span>Voice</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+        <MusicPlayerBar
+          track={currentMusicTrack}
+          isPlaying={isMusicPlaying}
+          currentTime={musicCurrentTime}
+          duration={musicDuration}
+          videoOpen={musicVideoOpen}
+          youtubeVideoId={activeYoutubeVideoId}
+          onTogglePlay={toggleMusicPlayPause}
+          onNext={playNextTrack}
+          onPrevious={playPreviousTrack}
+          onOpenMusicView={() => setActiveView('music')}
+          onOpenVideo={() => setMusicVideoOpen(true)}
+          onCloseVideo={() => setMusicVideoOpen(false)}
+          onStopAndClose={stopAndCloseMusic}
+        />
+
+        <BottomNavTabs
+          activeView={activeView}
+          onChangeView={setActiveView}
+          openTasksCount={openTasksCount}
+          memoryCount={memories.length}
+        />
       </div>
       <CallScreenOverlay
         call={lastCallDispatch}

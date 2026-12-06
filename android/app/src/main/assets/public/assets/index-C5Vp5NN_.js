@@ -11926,6 +11926,12 @@ function getBackendBaseUrl() {
 	if (isNativeCapacitorApp()) return envUrl || DEFAULT_NATIVE_BACKEND_URL;
 	return "";
 }
+function setBackendBaseUrl(url) {
+	if (typeof window === "undefined") return;
+	const clean = normalizeBaseUrl(url);
+	if (!clean) window.localStorage.removeItem(STORAGE_KEY);
+	else window.localStorage.setItem(STORAGE_KEY, clean);
+}
 function resolveApiUrl(path) {
 	if (!path.startsWith("/")) return path;
 	const base = getBackendBaseUrl();
@@ -12574,6 +12580,34 @@ var Delete = createLucideIcon("delete", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Disc3 = createLucideIcon("disc-3", [
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "10",
+		key: "1mglay"
+	}],
+	["path", {
+		d: "M6 12c0-1.7.7-3.2 1.8-4.2",
+		key: "oqkarx"
+	}],
+	["circle", {
+		cx: "12",
+		cy: "12",
+		r: "2",
+		key: "1c9p78"
+	}],
+	["path", {
+		d: "M18 12c0 1.7-.7 3.2-1.8 4.2",
+		key: "1eah9h"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var Download = createLucideIcon("download", [
 	["path", {
 		d: "M12 15V3",
@@ -12744,6 +12778,16 @@ var Grid3x3 = createLucideIcon("grid-3x3", [
 		key: "14nvp0"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Heart = createLucideIcon("heart", [["path", {
+	d: "M2 9.5a5.5 5.5 0 0 1 9.591-3.676.56.56 0 0 0 .818 0A5.49 5.49 0 0 1 22 9.5c0 2.29-1.5 4-3 5.5l-5.492 5.313a2 2 0 0 1-3 .019L5 15c-1.5-1.5-3-3.2-3-5.5",
+	key: "mvr1a0"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -12970,6 +13014,16 @@ var ListTodo = createLucideIcon("list-todo", [
 		key: "cif1o7"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var LoaderCircle = createLucideIcon("loader-circle", [["path", {
+	d: "M21 12a9 9 0 1 1-6.219-8.56",
+	key: "13zald"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -13616,6 +13670,58 @@ var RefreshCw = createLucideIcon("refresh-cw", [
 * This source code is licensed under the ISC license.
 * See the LICENSE file in the root directory of this source tree.
 */
+var Repeat1 = createLucideIcon("repeat-1", [
+	["path", {
+		d: "m17 2 4 4-4 4",
+		key: "nntrym"
+	}],
+	["path", {
+		d: "M3 11v-1a4 4 0 0 1 4-4h14",
+		key: "84bu3i"
+	}],
+	["path", {
+		d: "m7 22-4-4 4-4",
+		key: "1wqhfi"
+	}],
+	["path", {
+		d: "M21 13v1a4 4 0 0 1-4 4H3",
+		key: "1rx37r"
+	}],
+	["path", {
+		d: "M11 10h1v4",
+		key: "70cz1p"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Repeat = createLucideIcon("repeat", [
+	["path", {
+		d: "m17 2 4 4-4 4",
+		key: "nntrym"
+	}],
+	["path", {
+		d: "M3 11v-1a4 4 0 0 1 4-4h14",
+		key: "84bu3i"
+	}],
+	["path", {
+		d: "m7 22-4-4 4-4",
+		key: "1wqhfi"
+	}],
+	["path", {
+		d: "M21 13v1a4 4 0 0 1-4 4H3",
+		key: "1rx37r"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
 var RotateCcw = createLucideIcon("rotate-ccw", [["path", {
 	d: "M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8",
 	key: "1357e3"
@@ -13818,6 +13924,60 @@ var ShoppingBag = createLucideIcon("shopping-bag", [
 		key: "o988cm"
 	}]
 ]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var Shuffle = createLucideIcon("shuffle", [
+	["path", {
+		d: "m18 14 4 4-4 4",
+		key: "10pe0f"
+	}],
+	["path", {
+		d: "m18 2 4 4-4 4",
+		key: "pucp1d"
+	}],
+	["path", {
+		d: "M2 18h1.973a4 4 0 0 0 3.3-1.7l5.454-8.6a4 4 0 0 1 3.3-1.7H22",
+		key: "1ailkh"
+	}],
+	["path", {
+		d: "M2 6h1.972a4 4 0 0 1 3.6 2.2",
+		key: "km57vx"
+	}],
+	["path", {
+		d: "M22 18h-6.041a4 4 0 0 1-3.3-1.8l-.359-.45",
+		key: "os18l9"
+	}]
+]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var SkipBack = createLucideIcon("skip-back", [["path", {
+	d: "M17.971 4.285A2 2 0 0 1 21 6v12a2 2 0 0 1-3.029 1.715l-9.997-5.998a2 2 0 0 1-.003-3.432z",
+	key: "15892j"
+}], ["path", {
+	d: "M3 20V4",
+	key: "1ptbpl"
+}]]);
+/**
+* @license lucide-react v0.546.0 - ISC
+*
+* This source code is licensed under the ISC license.
+* See the LICENSE file in the root directory of this source tree.
+*/
+var SkipForward = createLucideIcon("skip-forward", [["path", {
+	d: "M21 4v16",
+	key: "7j8fe9"
+}], ["path", {
+	d: "M6.029 4.285A2 2 0 0 0 3 6v12a2 2 0 0 0 3.029 1.715l9.997-5.998a2 2 0 0 0 .003-3.432z",
+	key: "zs4d6"
+}]]);
 /**
 * @license lucide-react v0.546.0 - ISC
 *
@@ -15105,116 +15265,124 @@ function Sidebar({ conversations, activeConversationId, onSelectConversation, on
 }
 // src/components/Header.tsx
 var JARVIS_LOGO_SRC = "/assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png";
-function Header({ activeView, onChangeView, contextTitle, openTasksCount, memoryCount, onNewChat, onOpenMobileSidebar }) {
+function Header({ contextTitle, onNewChat, onOpenMobileSidebar }) {
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("header", {
-		className: "h-14 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-4 sm:gap-8 shrink-0",
-		children: [
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-				className: "flex items-center gap-2 sm:gap-2.5 shrink-0",
-				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: onOpenMobileSidebar,
-						"aria-label": "Open navigation menu",
-						className: "lg:hidden p-2 -ml-2 rounded-lg text-zinc-600 dark:text-sky-300 hover:bg-zinc-100 dark:hover:bg-sky-500/10 transition-colors shrink-0",
-						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, { className: "w-4 h-4" })
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "w-7 h-7 rounded-lg overflow-hidden border border-sky-400/35 bg-[#020A14] shadow-[0_0_10px_rgba(34,211,238,0.18)] shrink-0",
-						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
-							src: JARVIS_LOGO_SRC,
-							alt: "Jarvis logo",
-							className: "w-full h-full object-cover object-center"
-						})
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
-						className: "hidden sm:block font-display font-semibold tracking-wide text-[15px] text-zinc-900 dark:text-sky-100 truncate max-w-[210px]",
-						children: contextTitle
-					})
-				]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", {
-				"aria-label": "Workspace views",
-				className: "flex items-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#09101B] border border-zinc-200/70 dark:border-sky-500/20 min-w-0 flex-1 sm:flex-initial overflow-x-auto max-w-full",
-				children: [
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("chat"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "chat" ? "bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Chat"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("voice"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "voice" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Voice"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("vision"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "vision" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Vision"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("location"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "location" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Location"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("home"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "home" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Home"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("apps"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "apps" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Apps"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("calls"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "calls" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Calls"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("google"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "google" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Google"
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						onClick: () => onChangeView("workspace"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${activeView === "workspace" ? "bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: ["Tasks", openTasksCount > 0 ? ` · ${openTasksCount}` : ""]
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-						type: "button",
-						onClick: () => onChangeView("memory"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${activeView === "memory" ? "bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: ["Memory", memoryCount > 0 ? ` · ${memoryCount}` : ""]
-					}),
-					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-						type: "button",
-						onClick: () => onChangeView("permissions"),
-						className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "permissions" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
-						children: "Security"
-					})
-				]
-			}),
-			/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-				className: "hidden sm:flex items-center shrink-0",
-				children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+		className: "h-12 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-3 shrink-0",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "flex items-center gap-2 sm:gap-2.5 min-w-0",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
 					type: "button",
-					onClick: onNewChat,
-					className: "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-sky-500/30 bg-white dark:bg-sky-500/10 hover:bg-zinc-50 dark:hover:bg-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 transition-colors whitespace-nowrap shrink-0",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "New Thread" })]
+					onClick: onOpenMobileSidebar,
+					"aria-label": "Open navigation menu",
+					className: "lg:hidden p-2 -ml-2 rounded-lg text-zinc-600 dark:text-sky-300 hover:bg-zinc-100 dark:hover:bg-sky-500/10 transition-colors shrink-0",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Menu, { className: "w-4 h-4" })
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "w-7 h-7 rounded-lg overflow-hidden border border-sky-400/35 bg-[#020A14] shadow-[0_0_10px_rgba(34,211,238,0.18)] shrink-0",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+						src: JARVIS_LOGO_SRC,
+						alt: "Jarvis logo",
+						className: "w-full h-full object-cover object-center"
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h1", {
+					className: "font-display font-semibold tracking-wide text-[14px] sm:text-[15px] text-zinc-900 dark:text-sky-100 truncate",
+					children: contextTitle
 				})
+			]
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			className: "flex items-center shrink-0",
+			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+				type: "button",
+				onClick: onNewChat,
+				className: "flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-sky-500/30 bg-white dark:bg-sky-500/10 hover:bg-zinc-50 dark:hover:bg-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 transition-colors whitespace-nowrap shrink-0",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Plus, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "New Thread" })]
 			})
-		]
+		})]
+	});
+}
+function BottomNavTabs({ activeView, onChangeView, openTasksCount, memoryCount }) {
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "px-2 sm:px-6 py-1.5 border-t border-zinc-200 dark:border-sky-500/20 bg-white/90 dark:bg-[#060B14]/95 backdrop-blur-md shrink-0 pb-[max(0.375rem,env(safe-area-inset-bottom))]",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("nav", {
+			"aria-label": "Workspace views",
+			className: "flex items-center justify-start sm:justify-center gap-1 p-1 rounded-lg bg-zinc-100 dark:bg-[#09101B] border border-zinc-200/70 dark:border-sky-500/20 min-w-0 w-full overflow-x-auto",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("chat"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "chat" ? "bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Chat"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("voice"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "voice" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Voice"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("music"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "music" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Music"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("vision"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "vision" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Vision"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("location"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "location" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Location"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("home"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "home" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Home"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("apps"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "apps" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Apps"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("calls"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "calls" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Calls"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("google"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "google" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Google"
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => onChangeView("workspace"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${activeView === "workspace" ? "bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: ["Tasks", openTasksCount > 0 ? ` · ${openTasksCount}` : ""]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+					type: "button",
+					onClick: () => onChangeView("memory"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 tabular-nums ${activeView === "memory" ? "bg-white dark:bg-sky-500/15 text-zinc-900 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: ["Memory", memoryCount > 0 ? ` · ${memoryCount}` : ""]
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+					type: "button",
+					onClick: () => onChangeView("permissions"),
+					className: `px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${activeView === "permissions" ? "bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+					children: "Security"
+				})
+			]
+		})
 	});
 }
 // node_modules/comma-separated-tokens/index.js
@@ -39759,15 +39927,21 @@ function ChatView({ messages, isGenerating, onSendMessage, onGenerateGraphic, on
 		}
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-			const mimeType = MediaRecorder.isTypeSupported("audio/webm") ? "audio/webm" : "audio/mp4";
-			const recorder = new MediaRecorder(stream, { mimeType });
+			const supportedMime = typeof MediaRecorder !== "undefined" && typeof MediaRecorder.isTypeSupported === "function" ? [
+				"audio/webm;codecs=opus",
+				"audio/webm",
+				"audio/mp4",
+				"audio/ogg;codecs=opus"
+			].find((m) => MediaRecorder.isTypeSupported(m)) : void 0;
+			const recorder = supportedMime ? new MediaRecorder(stream, { mimeType: supportedMime }) : new MediaRecorder(stream);
+			const activeMimeType = recorder.mimeType || supportedMime || "audio/webm";
 			audioChunksRef.current = [];
 			recorder.ondataavailable = (ev) => {
 				if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
 			};
 			recorder.onstop = async () => {
 				stream.getTracks().forEach((t) => t.stop());
-				const blob = new Blob(audioChunksRef.current, { type: mimeType });
+				const blob = new Blob(audioChunksRef.current, { type: activeMimeType });
 				if (blob.size < 400) return;
 				setIsTranscribing(true);
 				try {
@@ -39783,7 +39957,7 @@ function ChatView({ messages, isGenerating, onSendMessage, onGenerateGraphic, on
 						headers: { "Content-Type": "application/json" },
 						body: JSON.stringify({
 							audioBase64,
-							mimeType,
+							mimeType: activeMimeType,
 							ownerVoice
 						})
 					});
@@ -40107,7 +40281,7 @@ function ChatView({ messages, isGenerating, onSendMessage, onGenerateGraphic, on
 													act.name === "inspect_screen" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Scan, { className: "w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" }),
 													act.name === "control_external_app" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Terminal, { className: "w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" }),
 													act.name === "diagnose_and_repair_jarvis" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Wrench, { className: "w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" }),
-													act.name === "sing_song" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Music, { className: "w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" }),
+													(act.name === "sing_song" || act.name === "control_music") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Music, { className: "w-3.5 h-3.5 text-sky-600 dark:text-sky-400 shrink-0" }),
 													(act.name === "delete_chat" || act.name === "delete_media") && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Trash2, { className: "w-3.5 h-3.5 text-red-500 shrink-0" }),
 													/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
 														className: "truncate",
@@ -51625,6 +51799,10 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 	const [enrollProgressMs, setEnrollProgressMs] = (0, import_react.useState)(0);
 	const [cameraStreamActive, setCameraStreamActive] = (0, import_react.useState)(false);
 	const [cameraError, setCameraError] = (0, import_react.useState)(null);
+	const [backendUnreachable, setBackendUnreachable] = (0, import_react.useState)(false);
+	const [showServerConfig, setShowServerConfig] = (0, import_react.useState)(false);
+	const [serverUrlInput, setServerUrlInput] = (0, import_react.useState)(() => getBackendBaseUrl());
+	const [serverTestStatus, setServerTestStatus] = (0, import_react.useState)({ state: "idle" });
 	const wsRef = (0, import_react.useRef)(null);
 	const inputCtxRef = (0, import_react.useRef)(null);
 	const outputCtxRef = (0, import_react.useRef)(null);
@@ -51669,6 +51847,7 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 	const reconnectTimerRef = (0, import_react.useRef)(null);
 	const reconnectAttemptRef = (0, import_react.useRef)(0);
 	const heartbeatTimerRef = (0, import_react.useRef)(null);
+	const wsConnectTimerRef = (0, import_react.useRef)(null);
 	const watchdogTimerRef = (0, import_react.useRef)(null);
 	const lastHudEmitRef = (0, import_react.useRef)(0);
 	const voiceLockEnabledRef = (0, import_react.useRef)(Boolean(profile.voiceLockEnabled && profile.ownerVoicePrint?.audioBase64));
@@ -51825,7 +52004,7 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 			needsGestureRef.current = false;
 			setNeedsGesture(false);
 			reconnectAttemptRef.current = 0;
-			startVoiceSession(void 0, false, true);
+			startVoiceSession(void 0, false, true, true);
 		}
 	}, [activateTick]);
 	(0, import_react.useEffect)(() => {
@@ -52022,6 +52201,10 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 			window.clearInterval(screenIntervalRef.current);
 			screenIntervalRef.current = null;
 		}
+		if (wsConnectTimerRef.current) {
+			window.clearTimeout(wsConnectTimerRef.current);
+			wsConnectTimerRef.current = null;
+		}
 		if (heartbeatTimerRef.current) {
 			window.clearInterval(heartbeatTimerRef.current);
 			heartbeatTimerRef.current = null;
@@ -52062,6 +52245,34 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 		setMicLevel(0);
 		setAiLevel(0);
 	};
+	const probeBackendHealth = async (contextLabel) => {
+		const activeBase = getBackendBaseUrl() || window.location.origin;
+		const controller = new AbortController();
+		const timer = window.setTimeout(() => controller.abort(), 5e3);
+		try {
+			const resp = await apiFetch("/api/health", {
+				cache: "no-store",
+				signal: controller.signal
+			});
+			if (resp.ok) {
+				setBackendUnreachable(false);
+				return true;
+			}
+			setBackendUnreachable(true);
+			setShowServerConfig(true);
+			const detail = resp.status === 404 ? `JARVIS voice server (${activeBase}) is offline or not published (HTTP 404). Host/publish your backend or enter a live Server URL below.` : resp.status === 401 || resp.status === 403 || resp.type === "opaqueredirect" ? `JARVIS voice server (${activeBase}) requires login/authorization (HTTP ${resp.status || 302}). Enter a publicly reachable Server URL below.` : `JARVIS voice server (${activeBase}) returned HTTP ${resp.status}.`;
+			setErrorMsg(detail);
+			return false;
+		} catch (err) {
+			setBackendUnreachable(true);
+			setShowServerConfig(true);
+			const reason = contextLabel === "timeout" ? "timed out" : err instanceof Error && err.name === "AbortError" ? "timed out" : "is unreachable";
+			setErrorMsg(`JARVIS voice server (${activeBase}) ${reason}. Check your internet connection or set a reachable Server URL below.`);
+			return false;
+		} finally {
+			window.clearTimeout(timer);
+		}
+	};
 	const MAX_AUTO_RECONNECT = 3;
 	const scheduleReconnect = () => {
 		if (!isMountedRef.current || manualStopRef.current || needsGestureRef.current || profileRef.current.alwaysActive === false) {
@@ -52074,7 +52285,8 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 			setIsReconnecting(false);
 			statusRef.current = "error";
 			setStatus("error");
-			setErrorMsg("Live voice link paused after repeated connection drops. Tap Activate when ready.");
+			setErrorMsg((prev) => prev && /HTTP \d+|unreachable|timed out|offline|published/i.test(prev) ? prev : "Live voice link paused after repeated connection drops. Tap Activate Voice when ready.");
+			probeBackendHealth("reconnect-limit");
 			return;
 		}
 		reconnectAttemptRef.current = attempt + 1;
@@ -52145,8 +52357,11 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 			cleanupSession(true);
 		};
 	}, []);
-	const startVoiceSession = async (overrideProfile, announceVoiceSaved = false, preserveTranscripts = false) => {
-		if (statusRef.current === "connecting" || statusRef.current === "active") return;
+	const startVoiceSession = async (overrideProfile, announceVoiceSaved = false, preserveTranscripts = false, forceRestart = false) => {
+		if (forceRestart) {
+			cleanupSession(true);
+			statusRef.current = "idle";
+		} else if (statusRef.current === "connecting" || statusRef.current === "active") return;
 		if (reconnectTimerRef.current) {
 			window.clearTimeout(reconnectTimerRef.current);
 			reconnectTimerRef.current = null;
@@ -52156,6 +52371,7 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 		pendingVoiceSavedConfirmRef.current = announceVoiceSaved;
 		const sessionId = ++sessionCounterRef.current;
 		statusRef.current = "connecting";
+		setBackendUnreachable(false);
 		setErrorMsg(null);
 		setVoiceGateStatus("idle");
 		setVoiceGateReason(null);
@@ -52191,10 +52407,11 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 					return new AudioCtx();
 				}
 			};
+			const resumeAudioSafe = (ctx) => Promise.race([ctx.resume().catch(() => {}), new Promise((resolve) => window.setTimeout(resolve, 450))]);
 			const inputCtx = createSafeAudioContext(16e3);
 			const outputCtx = createSafeAudioContext(24e3);
-			await inputCtx.resume();
-			await outputCtx.resume();
+			await resumeAudioSafe(inputCtx);
+			await resumeAudioSafe(outputCtx);
 			if (!isMountedRef.current || sessionCounterRef.current !== sessionId) {
 				stream.getTracks().forEach((t) => t.stop());
 				inputCtx.close().catch(() => {});
@@ -52206,6 +52423,25 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 			nextStartTimeRef.current = 0;
 			const ws = new WebSocket(getLiveWebSocketUrl());
 			wsRef.current = ws;
+			wsConnectTimerRef.current = window.setTimeout(() => {
+				if (sessionCounterRef.current !== sessionId || isReadyRef.current) return;
+				const timeoutErr = "Voice server connection timed out.";
+				recordJarvisIncident({
+					source: "voice",
+					message: timeoutErr
+				});
+				setErrorMsg(timeoutErr);
+				statusRef.current = "error";
+				setStatus("error");
+				cleanupSession(false);
+				probeBackendHealth("timeout").then((ok) => {
+					if (!isMountedRef.current) return;
+					if (!ok) {
+						manualStopRef.current = true;
+						setIsReconnecting(false);
+					} else scheduleReconnect();
+				});
+			}, 9e3);
 			ws.onopen = () => {
 				if (heartbeatTimerRef.current) window.clearInterval(heartbeatTimerRef.current);
 				heartbeatTimerRef.current = window.setInterval(() => {
@@ -52250,9 +52486,14 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 					const msg = JSON.parse(event.data);
 					if (msg.type === "pong") return;
 					if (msg.type === "ready") {
+						if (wsConnectTimerRef.current) {
+							window.clearTimeout(wsConnectTimerRef.current);
+							wsConnectTimerRef.current = null;
+						}
 						isReadyRef.current = true;
 						reconnectAttemptRef.current = 0;
 						needsGestureRef.current = false;
+						setBackendUnreachable(false);
 						setNeedsGesture(false);
 						setIsReconnecting(false);
 						statusRef.current = "active";
@@ -52434,7 +52675,13 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 				statusRef.current = "error";
 				setStatus("error");
 				cleanupSession(false);
-				scheduleReconnect();
+				probeBackendHealth("ws-error").then((ok) => {
+					if (!isMountedRef.current) return;
+					if (!ok) {
+						manualStopRef.current = true;
+						setIsReconnecting(false);
+					} else scheduleReconnect();
+				});
 			};
 			ws.onclose = (ev) => {
 				if (sessionCounterRef.current !== sessionId) return;
@@ -52451,10 +52698,20 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 					cleanupSession(true);
 					return;
 				}
+				const neverOpened = !isReadyRef.current;
 				statusRef.current = "idle";
 				setStatus("idle");
 				cleanupSession(false);
-				scheduleReconnect();
+				if (neverOpened) probeBackendHealth("ws-close").then((ok) => {
+					if (!isMountedRef.current) return;
+					if (!ok) {
+						manualStopRef.current = true;
+						setIsReconnecting(false);
+						statusRef.current = "error";
+						setStatus("error");
+					} else scheduleReconnect();
+				});
+				else scheduleReconnect();
 			};
 		} catch (err) {
 			const errMsg = err instanceof Error ? err.message.toLowerCase() : "";
@@ -52546,7 +52803,12 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 							active: status === "active",
 							assistantName,
 							label: `Speak with ${assistantName}`,
-							onClick: status !== "active" && status !== "connecting" ? () => void startVoiceSession() : void 0
+							onClick: status !== "active" ? () => {
+								reconnectAttemptRef.current = 0;
+								inputCtxRef.current?.resume().catch(() => {});
+								outputCtxRef.current?.resume().catch(() => {});
+								startVoiceSession(void 0, false, true, status === "connecting");
+							} : void 0
 						})
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
@@ -52574,8 +52836,69 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Owner Voice Verified — Processing your command" })]
 					}),
 					errorMsg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
-						className: "px-4 py-2 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300",
-						children: errorMsg
+						className: "w-full max-w-xl px-4 py-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 space-y-2",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: errorMsg })
+					}),
+					(showServerConfig || backendUnreachable) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "w-full max-w-xl p-3.5 rounded-xl border border-sky-500/35 bg-white dark:bg-[#09101B]/95 text-xs space-y-2.5",
+						children: [
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center justify-between gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-300",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Server, { className: "w-4 h-4 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "JARVIS Server Connection" })]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setShowServerConfig(false),
+									className: "text-[11px] text-zinc-500 hover:text-zinc-300",
+									children: "Hide"
+								})]
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+								className: "text-[11px] text-zinc-600 dark:text-zinc-400",
+								children: "Android APK ko live voice aur chat ke liye published JARVIS backend URL chahiye (jaise Cloud Run / Render / Railway ya local Wi-Fi URL)."
+							}),
+							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex flex-col sm:flex-row gap-2",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "url",
+									value: serverUrlInput,
+									onChange: (e) => setServerUrlInput(e.target.value),
+									placeholder: "https://your-jarvis-backend.run.app",
+									className: "flex-1 px-3 py-2 rounded-lg bg-zinc-50 dark:bg-[#070B11] border border-zinc-200 dark:border-sky-500/30 text-xs text-zinc-900 dark:text-sky-100 focus:outline-none focus:border-sky-500"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "flex items-center gap-2 shrink-0",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+										type: "button",
+										onClick: async () => {
+											setBackendBaseUrl(serverUrlInput.trim());
+											setServerTestStatus({
+												state: "testing",
+												message: "Testing..."
+											});
+											const ok = await probeBackendHealth("manual-test");
+											setServerTestStatus(ok ? {
+												state: "ok",
+												message: "Server connected (200 OK)!"
+											} : {
+												state: "fail",
+												message: "Server check failed."
+											});
+											if (ok) {
+												reconnectAttemptRef.current = 0;
+												startVoiceSession(void 0, false, true, true);
+											}
+										},
+										className: "inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium whitespace-nowrap",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(RefreshCw, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Save & Connect" })]
+									})
+								})]
+							}),
+							serverTestStatus.state !== "idle" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+								className: `text-[11px] flex items-center gap-1.5 ${serverTestStatus.state === "ok" ? "text-emerald-600 dark:text-emerald-400" : serverTestStatus.state === "fail" ? "text-red-600 dark:text-red-400" : "text-sky-600 dark:text-sky-400"}`,
+								children: [serverTestStatus.state === "ok" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(CircleCheck, { className: "w-3.5 h-3.5 shrink-0" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: serverTestStatus.message })]
+							})
+						]
 					}),
 					profile.ownerVoicePrint ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: `w-full max-w-xl px-3.5 py-2.5 rounded-xl border flex flex-wrap items-center justify-between gap-2.5 text-xs ${profile.voiceLockEnabled ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-800 dark:text-emerald-200" : "bg-zinc-100/80 dark:bg-[#0B1320] border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300"}`,
@@ -52630,45 +52953,68 @@ function LiveVoiceView({ isVisible = true, profile, memories, tasks, notes, cont
 					}),
 					/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "flex flex-wrap items-center justify-center gap-3",
-						children: [(status === "active" || status === "connecting") && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => setIsMuted((m) => !m),
-								className: `flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${isMuted ? "bg-amber-500/10 border-amber-500/40 text-amber-600 dark:text-amber-400" : "bg-white dark:bg-[#0E141D] border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`,
-								children: isMuted ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MicOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unmute" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Mute" })] })
-							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-								type: "button",
-								onClick: () => cameraStreamActive ? stopVoiceCamera() : void startVoiceCamera(),
-								disabled: cameraPermissionLevel === "deny",
-								className: `flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${cameraStreamActive ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300" : "bg-white dark:bg-[#0E141D] border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`,
-								children: cameraStreamActive ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VideoOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Stop Vision (1 FPS)" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Video, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Share Camera" })] })
-							}),
-							onStartScreenShare && onStopScreenShare && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						children: [
+							status !== "active" && status !== "connecting" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
 								onClick: () => {
-									if (isScreenSharing) onStopScreenShare();
-									else {
-										if (cameraStreamActive) stopVoiceCamera();
-										onStartScreenShare();
-									}
+									reconnectAttemptRef.current = 0;
+									manualStopRef.current = false;
+									needsGestureRef.current = false;
+									setNeedsGesture(false);
+									inputCtxRef.current?.resume().catch(() => {});
+									outputCtxRef.current?.resume().catch(() => {});
+									startVoiceSession(void 0, false, true, true);
 								},
-								disabled: screenPermissionLevel === "deny",
-								className: `flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${isScreenSharing ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300" : "bg-white dark:bg-[#0E141D] border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`,
-								children: isScreenSharing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MonitorOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Stop Screen (1 FPS)" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Monitor, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Share Screen" })] })
+								className: "flex items-center gap-2 px-5 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0 shadow-[0_0_20px_rgba(14,165,233,0.35)]",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Activate Voice" })]
 							}),
-							/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+							(status === "active" || status === "connecting") && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setIsMuted((m) => !m),
+									className: `flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${isMuted ? "bg-amber-500/10 border-amber-500/40 text-amber-600 dark:text-amber-400" : "bg-white dark:bg-[#0E141D] border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`,
+									children: isMuted ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MicOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unmute" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Mute" })] })
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => cameraStreamActive ? stopVoiceCamera() : void startVoiceCamera(),
+									disabled: cameraPermissionLevel === "deny",
+									className: `flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${cameraStreamActive ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300" : "bg-white dark:bg-[#0E141D] border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`,
+									children: cameraStreamActive ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(VideoOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Stop Vision (1 FPS)" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Video, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Share Camera" })] })
+								}),
+								onStartScreenShare && onStopScreenShare && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => {
+										if (isScreenSharing) onStopScreenShare();
+										else {
+											if (cameraStreamActive) stopVoiceCamera();
+											onStartScreenShare();
+										}
+									},
+									disabled: screenPermissionLevel === "deny",
+									className: `flex items-center gap-2 px-4 py-2.5 rounded-xl border text-sm font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-40 ${isScreenSharing ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-700 dark:text-emerald-300" : "bg-white dark:bg-[#0E141D] border-zinc-200 dark:border-zinc-800 text-zinc-800 dark:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`,
+									children: isScreenSharing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MonitorOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Stop Screen (1 FPS)" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Monitor, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Share Screen" })] })
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: handleEndVoice,
+									className: "flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PhoneOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "End Voice" })]
+								})
+							] }),
+							onOpenLockScreen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
 								type: "button",
-								onClick: handleEndVoice,
-								className: "flex items-center gap-2 px-4 py-2.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-medium transition-colors whitespace-nowrap shrink-0",
-								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(PhoneOff, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "End Voice" })]
+								onClick: onOpenLockScreen,
+								className: "flex items-center gap-2 px-4 py-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 text-sm font-medium transition-colors whitespace-nowrap shrink-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Lock Screen Mode" })]
+							}),
+							(isNativeCapacitorApp() || backendUnreachable) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => setShowServerConfig((v) => !v),
+								className: "flex items-center gap-2 px-4 py-2.5 rounded-xl border border-zinc-200 dark:border-sky-500/25 bg-white dark:bg-[#0E141D] hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-700 dark:text-sky-300 text-sm font-medium transition-colors whitespace-nowrap shrink-0",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Server, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Server URL" })]
 							})
-						] }), onOpenLockScreen && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-							type: "button",
-							onClick: onOpenLockScreen,
-							className: "flex items-center gap-2 px-4 py-2.5 rounded-xl border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-300 text-sm font-medium transition-colors whitespace-nowrap shrink-0",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Lock Screen Mode" })]
-						})]
+						]
 					}),
 					cameraError && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
 						className: "px-4 py-2 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-800 dark:text-amber-300",
@@ -63391,6 +63737,515 @@ function AppLaunchOverlay({ launch, onClose }) {
 		})]
 	});
 }
+// src/components/MusicView.tsx
+var QUICK_MOODS = [
+	{
+		label: "Arijit Singh",
+		query: "Arijit Singh Hindi Hits"
+	},
+	{
+		label: "Bollywood Romantic",
+		query: "Bollywood Romantic Hindi Songs"
+	},
+	{
+		label: "Punjabi Beats",
+		query: "Punjabi Hit Songs Diljit AP Dhillon"
+	},
+	{
+		label: "Lo-Fi Chill",
+		query: "Hindi Lofi Chill Songs"
+	},
+	{
+		label: "90s Retro",
+		query: "90s Bollywood Kumar Sanu Udit Narayan"
+	},
+	{
+		label: "English Pop",
+		query: "Top English Pop Hits"
+	},
+	{
+		label: "Workout",
+		query: "High Energy Workout Hip Hop Songs"
+	},
+	{
+		label: "Sufi Soul",
+		query: "Sufi Bollywood Songs Rahat Fateh Ali"
+	}
+];
+function formatDuration(sec) {
+	if (!Number.isFinite(sec) || sec < 0) return "0:00";
+	const total = Math.floor(sec);
+	const mins = Math.floor(total / 60);
+	const secs = total % 60;
+	return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+function MusicView({ queue, currentIndex, currentTrack, favorites, isPlaying, isSearching, searchError, queryLabel, currentTime, duration, volume, isShuffled, repeatMode, activeYoutubeVideoId, onSearch, onSelectTrack, onTogglePlay, onNext, onPrevious, onSeek, onVolumeChange, onToggleShuffle, onCycleRepeat, onToggleFavorite, onOpenVideo, onSingAiSong }) {
+	const [searchInput, setSearchInput] = (0, import_react.useState)(queryLabel || "");
+	const [activeTab, setActiveTab] = (0, import_react.useState)("queue");
+	const displayList = activeTab === "favorites" ? favorites : queue;
+	const isCurrentFavorite = Boolean(currentTrack && favorites.some((f) => f.id === currentTrack.id));
+	const handleSubmitSearch = (e) => {
+		e.preventDefault();
+		const clean = searchInput.trim();
+		if (!clean) return;
+		setActiveTab("queue");
+		onSearch(clean);
+	};
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		className: "flex-1 overflow-y-auto px-4 sm:px-6 py-5 bg-transparent",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "max-w-4xl mx-auto space-y-5",
+			children: [
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "p-4 rounded-2xl border border-zinc-200 dark:border-sky-500/25 bg-white/90 dark:bg-[#09101B]/90 hud-corners backdrop-blur-md space-y-3",
+					children: [
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex flex-wrap items-center justify-between gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "flex items-center gap-2.5",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+									className: "w-8 h-8 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-600 dark:text-sky-300",
+									children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Music, { className: "w-4 h-4" })
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
+									className: "font-display text-sm sm:text-base font-semibold tracking-wide text-zinc-900 dark:text-sky-100",
+									children: "JARVIS Acoustic Deck"
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+									className: "text-[11px] text-zinc-500 dark:text-zinc-400",
+									children: "Voice commands bhi bol sakte hain: \"Kesariya gana play karo\" · \"Next song\""
+								})] })]
+							}), onSingAiSong && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: onSingAiSong,
+								className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-xs font-medium text-sky-700 dark:text-sky-300 transition-colors whitespace-nowrap",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sparkles, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Compose AI Song" })]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("form", {
+							onSubmit: handleSubmitSearch,
+							className: "flex gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: "relative flex-1",
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Search, { className: "w-4 h-4 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+									type: "text",
+									value: searchInput,
+									onChange: (e) => setSearchInput(e.target.value),
+									placeholder: "Song, artist, or mood search karein (e.g. Arijit Singh, Kesariya, Believer)...",
+									"aria-label": "Search songs or artists",
+									className: "w-full pl-9 pr-3 py-2.5 text-xs sm:text-sm rounded-xl bg-zinc-50 dark:bg-[#060B14] border border-zinc-200 dark:border-sky-500/25 text-zinc-900 dark:text-sky-100 placeholder:text-zinc-400 focus:outline-none focus:border-sky-500"
+								})]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "submit",
+								disabled: isSearching || !searchInput.trim(),
+								className: "px-4 py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 disabled:opacity-50 text-white text-xs sm:text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0",
+								children: [isSearching ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-4 h-4 animate-spin" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Play" })]
+							})]
+						}),
+						/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+							className: "flex flex-wrap gap-1.5",
+							children: QUICK_MOODS.map((mood) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+								type: "button",
+								onClick: () => {
+									setSearchInput(mood.query);
+									setActiveTab("queue");
+									onSearch(mood.query);
+								},
+								className: "px-2.5 py-1 rounded-lg border border-zinc-200 dark:border-sky-500/20 bg-zinc-50 dark:bg-[#0B1422] hover:border-sky-400/50 hover:text-sky-700 dark:hover:text-sky-300 text-[11px] font-medium text-zinc-600 dark:text-zinc-300 transition-colors whitespace-nowrap",
+								children: mood.label
+							}, mood.label))
+						})
+					]
+				}),
+				searchError && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "px-4 py-2.5 rounded-xl border border-red-200 dark:border-red-900/50 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300",
+					children: searchError
+				}),
+				currentTrack && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "p-4 sm:p-5 rounded-2xl border border-sky-500/35 bg-gradient-to-br from-white via-sky-50/40 to-white dark:from-[#091322] dark:via-[#070E1A] dark:to-[#09101B] hud-corners shadow-[0_0_28px_rgba(14,165,233,0.12)] space-y-4",
+					children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "flex flex-col sm:flex-row items-center sm:items-start gap-4",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "relative w-28 h-28 sm:w-32 sm:h-32 shrink-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+								className: `w-full h-full rounded-2xl overflow-hidden border-2 border-sky-400/45 shadow-[0_0_24px_rgba(34,211,238,0.22)] bg-[#040912] flex items-center justify-center`,
+								children: currentTrack.artworkUrl ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+									src: currentTrack.artworkUrl,
+									alt: currentTrack.title,
+									className: "w-full h-full object-cover"
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Disc3, { className: `w-12 h-12 text-sky-400 ${isPlaying ? "animate-spin" : ""}` })
+							}), isPlaying && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "absolute -bottom-1.5 right-2 px-2 py-0.5 rounded-md bg-sky-600 text-[10px] font-mono font-semibold text-white shadow",
+								children: "PLAYING"
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex-1 min-w-0 text-center sm:text-left space-y-2 w-full",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h3", {
+										className: "font-display text-lg sm:text-xl font-bold text-zinc-900 dark:text-sky-100 truncate",
+										children: currentTrack.title
+									}),
+									/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-xs sm:text-sm text-sky-700 dark:text-sky-300 font-medium truncate",
+										children: currentTrack.artist
+									}),
+									(currentTrack.album || currentTrack.genre) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+										className: "text-[11px] text-zinc-500 dark:text-zinc-400 truncate mt-0.5",
+										children: [
+											currentTrack.album,
+											currentTrack.genre,
+											currentTrack.releaseYear
+										].filter(Boolean).join(" · ")
+									})
+								] }),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "space-y-1 pt-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+										type: "range",
+										min: 0,
+										max: Math.max(duration || 30, 1),
+										step: .25,
+										value: Math.min(currentTime, Math.max(duration || 30, 1)),
+										onChange: (e) => onSeek(Number(e.target.value)),
+										"aria-label": "Seek track progress",
+										className: "w-full h-1.5 accent-sky-500 cursor-pointer"
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex justify-between text-[11px] font-mono tabular-nums text-zinc-500 dark:text-zinc-400",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatDuration(currentTime) }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: formatDuration(duration || (currentTrack.durationMs ? currentTrack.durationMs / 1e3 : 30)) })]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-center sm:justify-between gap-2 pt-1",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: onToggleShuffle,
+												"aria-label": "Toggle shuffle",
+												className: `p-2 rounded-lg border transition-colors ${isShuffled ? "border-sky-500/50 bg-sky-500/15 text-sky-600 dark:text-sky-300" : "border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Shuffle, { className: "w-3.5 h-3.5" })
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: onPrevious,
+												"aria-label": "Previous song",
+												className: "p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-sky-200 hover:bg-zinc-100 dark:hover:bg-sky-500/10",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkipBack, { className: "w-4 h-4" })
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: onTogglePlay,
+												"aria-label": isPlaying ? "Pause song" : "Play song",
+												className: "px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-medium text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-[0_0_18px_rgba(14,165,233,0.35)]",
+												children: isPlaying ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pause, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Pause" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Play" })] })
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: onNext,
+												"aria-label": "Next song",
+												className: "p-2 rounded-lg border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-sky-200 hover:bg-zinc-100 dark:hover:bg-sky-500/10",
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkipForward, { className: "w-4 h-4" })
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: onCycleRepeat,
+												"aria-label": `Repeat mode ${repeatMode}`,
+												className: `p-2 rounded-lg border transition-colors ${repeatMode !== "off" ? "border-sky-500/50 bg-sky-500/15 text-sky-600 dark:text-sky-300" : "border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+												children: repeatMode === "one" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Repeat1, { className: "w-3.5 h-3.5" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Repeat, { className: "w-3.5 h-3.5" })
+											})
+										]
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "flex items-center gap-2",
+										children: [
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => onVolumeChange(volume > 0 ? 0 : .85),
+												"aria-label": volume === 0 ? "Unmute music" : "Mute music",
+												className: "p-1.5 text-zinc-500 hover:text-sky-500",
+												children: volume === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VolumeX, { className: "w-4 h-4" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Volume2, { className: "w-4 h-4" })
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", {
+												type: "range",
+												min: 0,
+												max: 1,
+												step: .05,
+												value: volume,
+												onChange: (e) => onVolumeChange(Number(e.target.value)),
+												"aria-label": "Music volume",
+												className: "w-20 h-1 accent-sky-500 cursor-pointer"
+											}),
+											/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+												type: "button",
+												onClick: () => onToggleFavorite(currentTrack),
+												"aria-label": "Favorite song",
+												className: `p-2 rounded-lg border transition-colors ${isCurrentFavorite ? "border-rose-500/40 bg-rose-500/15 text-rose-500" : "border-zinc-200 dark:border-zinc-800 text-zinc-500 hover:text-rose-500"}`,
+												children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Heart, { className: `w-4 h-4 ${isCurrentFavorite ? "fill-current" : ""}` })
+											})
+										]
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1",
+									children: [
+										/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+											type: "button",
+											onClick: onOpenVideo,
+											className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 hover:bg-sky-500/20 text-xs font-medium text-sky-700 dark:text-sky-300 transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Video, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: activeYoutubeVideoId ? "Play Full Video (YT)" : "Find Full Video" })]
+										}),
+										currentTrack.youtubeSearchUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+											href: currentTrack.youtubeSearchUrl,
+											target: "_blank",
+											rel: "noopener noreferrer",
+											className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "YouTube" })]
+										}),
+										currentTrack.spotifySearchUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+											href: currentTrack.spotifySearchUrl,
+											target: "_blank",
+											rel: "noopener noreferrer",
+											className: "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-xs text-zinc-700 dark:text-zinc-300 transition-colors",
+											children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Spotify" })]
+										})
+									]
+								})
+							]
+						})]
+					})
+				}),
+				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "rounded-2xl border border-zinc-200 dark:border-sky-500/20 bg-white/90 dark:bg-[#09101B]/90 hud-corners backdrop-blur-md overflow-hidden",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "px-4 py-2.5 border-b border-zinc-200 dark:border-sky-500/20 flex items-center justify-between gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => setActiveTab("queue"),
+								className: `px-3 py-1 rounded-lg text-xs font-display font-medium transition-colors ${activeTab === "queue" ? "bg-sky-600 text-white" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+								children: [
+									"Queue (",
+									queue.length,
+									")"
+								]
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+								type: "button",
+								onClick: () => setActiveTab("favorites"),
+								className: `px-3 py-1 rounded-lg text-xs font-display font-medium transition-colors ${activeTab === "favorites" ? "bg-sky-600 text-white" : "text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200"}`,
+								children: [
+									"Favorites (",
+									favorites.length,
+									")"
+								]
+							})]
+						}), queryLabel && activeTab === "queue" && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("span", {
+							className: "text-[11px] text-zinc-500 dark:text-zinc-400 truncate",
+							children: ["Results: ", queryLabel]
+						})]
+					}), isSearching && displayList.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "p-8 text-center text-xs text-zinc-500 dark:text-zinc-400 flex flex-col items-center gap-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(LoaderCircle, { className: "w-5 h-5 animate-spin text-sky-500" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Searching songs..." })]
+					}) : displayList.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "p-8 text-center text-xs text-zinc-500 dark:text-zinc-400 space-y-2",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Music, { className: "w-7 h-7 mx-auto text-sky-500/60" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: activeTab === "favorites" ? "Abhi koi favorite song save nahi hai. Kisi bhi song par heart icon dabaye." : "Upar song ya singer ka naam search karein, ya quick mood chip par tap karein." })]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+						className: "divide-y divide-zinc-200/70 dark:divide-sky-500/15",
+						children: displayList.map((track, idx) => {
+							const isSelected = currentTrack?.id === track.id && (activeTab === "favorites" || idx === currentIndex);
+							const isFav = favorites.some((f) => f.id === track.id);
+							return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+								className: `px-4 py-2.5 flex items-center gap-3 transition-colors ${isSelected ? "bg-sky-500/12 dark:bg-sky-500/15" : "hover:bg-zinc-50 dark:hover:bg-sky-500/5"}`,
+								children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => onSelectTrack(track, displayList, idx),
+									className: "flex-1 min-w-0 flex items-center gap-3 text-left",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+										className: "w-10 h-10 rounded-lg overflow-hidden border border-zinc-200 dark:border-sky-500/25 bg-[#050B14] shrink-0 flex items-center justify-center relative",
+										children: track.artworkUrl ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+											src: track.artworkUrl,
+											alt: track.title,
+											className: "w-full h-full object-cover"
+										}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Music, { className: "w-4 h-4 text-sky-400" })
+									}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+										className: "min-w-0 flex-1",
+										children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+											className: `text-xs sm:text-sm font-medium truncate ${isSelected ? "text-sky-700 dark:text-sky-300" : "text-zinc-900 dark:text-zinc-100"}`,
+											children: track.title
+										}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("p", {
+											className: "text-[11px] text-zinc-500 dark:text-zinc-400 truncate",
+											children: [track.artist, track.album ? ` · ${track.album}` : ""]
+										})]
+									})]
+								}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+									className: "flex items-center gap-1.5 shrink-0",
+									children: [
+										track.durationMs && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+											className: "hidden sm:inline text-[11px] font-mono tabular-nums text-zinc-400 mr-1",
+											children: formatDuration(track.durationMs / 1e3)
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => onToggleFavorite(track),
+											"aria-label": `Favorite ${track.title}`,
+											className: `p-1.5 rounded-lg transition-colors ${isFav ? "text-rose-500" : "text-zinc-400 hover:text-rose-500"}`,
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Heart, { className: `w-3.5 h-3.5 ${isFav ? "fill-current" : ""}` })
+										}),
+										/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: () => isSelected ? onTogglePlay() : onSelectTrack(track, displayList, idx),
+											"aria-label": isSelected && isPlaying ? `Pause ${track.title}` : `Play ${track.title}`,
+											className: "p-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 text-sky-600 dark:text-sky-300 transition-colors",
+											children: isSelected && isPlaying ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pause, { className: "w-3.5 h-3.5" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-3.5 h-3.5" })
+										})
+									]
+								})]
+							}, `${track.id}-${idx}`);
+						})
+					})]
+				})
+			]
+		})
+	});
+}
+// src/components/MusicPlayerBar.tsx
+function MusicPlayerBar({ track, isPlaying, currentTime, duration, videoOpen, youtubeVideoId, onTogglePlay, onNext, onPrevious, onOpenMusicView, onOpenVideo, onCloseVideo, onStopAndClose }) {
+	if (!track) return null;
+	const progressPct = duration > 0 ? Math.min(100, Math.max(0, currentTime / duration * 100)) : 0;
+	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [videoOpen && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": `Full Video: ${track.title}`,
+		className: "fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4",
+		children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "w-full max-w-2xl rounded-2xl border border-sky-500/40 bg-[#060B14] overflow-hidden shadow-2xl",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "px-4 py-3 border-b border-sky-500/20 flex items-center justify-between gap-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "min-w-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "font-display text-sm font-semibold text-sky-100 truncate",
+						children: track.title
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-[11px] text-sky-300/80 truncate",
+						children: track.artist
+					})]
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "flex items-center gap-2 shrink-0",
+					children: [track.youtubeSearchUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+						href: youtubeVideoId ? `https://www.youtube.com/watch?v=${youtubeVideoId}` : track.youtubeSearchUrl,
+						target: "_blank",
+						rel: "noopener noreferrer",
+						className: "inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-sky-500/30 text-[11px] text-sky-300 hover:bg-sky-500/15",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Open YouTube" })]
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onCloseVideo,
+						"aria-label": "Close video player",
+						className: "p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-zinc-800",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-4 h-4" })
+					})]
+				})]
+			}), youtubeVideoId ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+				className: "aspect-video w-full bg-black",
+				children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("iframe", {
+					title: track.title,
+					src: `https://www.youtube.com/embed/${youtubeVideoId}?autoplay=1&rel=0&playsinline=1`,
+					allow: "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture",
+					allowFullScreen: true,
+					className: "w-full h-full border-0"
+				})
+			}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "p-8 text-center text-xs text-zinc-400 space-y-3",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { children: "Is song ka direct video embed nahi mila. Aap YouTube par full song khol sakte hain:" }), track.youtubeSearchUrl && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+					href: track.youtubeSearchUrl,
+					target: "_blank",
+					rel: "noopener noreferrer",
+					className: "inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3.5 h-3.5" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Watch on YouTube" })]
+				})]
+			})]
+		})
+	}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+		className: "relative border-t border-zinc-200 dark:border-sky-500/25 bg-white/95 dark:bg-[#070E19]/95 backdrop-blur-md shrink-0",
+		children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+			className: "h-0.5 bg-sky-500 transition-all duration-200",
+			style: { width: `${progressPct}%` }
+		}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+			className: "px-3 sm:px-6 py-1.5 flex items-center justify-between gap-2.5",
+			children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+				type: "button",
+				onClick: onOpenMusicView,
+				className: "flex items-center gap-2.5 min-w-0 flex-1 text-left",
+				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", {
+					className: "w-8 h-8 rounded-lg overflow-hidden border border-sky-400/40 bg-[#040912] shrink-0 flex items-center justify-center",
+					children: track.artworkUrl ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("img", {
+						src: track.artworkUrl,
+						alt: track.title,
+						className: "w-full h-full object-cover"
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Disc3, { className: `w-4 h-4 text-sky-400 ${isPlaying ? "animate-spin" : ""}` })
+				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+					className: "min-w-0",
+					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-xs font-semibold text-zinc-900 dark:text-sky-100 truncate",
+						children: track.title
+					}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", {
+						className: "text-[11px] text-zinc-500 dark:text-sky-300/75 truncate",
+						children: track.artist
+					})]
+				})]
+			}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+				className: "flex items-center gap-1 shrink-0",
+				children: [
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onPrevious,
+						"aria-label": "Previous track",
+						className: "p-1.5 rounded-md text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkipBack, { className: "w-3.5 h-3.5" })
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onTogglePlay,
+						"aria-label": isPlaying ? "Pause music" : "Play music",
+						className: "p-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white",
+						children: isPlaying ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Pause, { className: "w-3.5 h-3.5" }) : /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Play, { className: "w-3.5 h-3.5" })
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onNext,
+						"aria-label": "Next track",
+						className: "p-1.5 rounded-md text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(SkipForward, { className: "w-3.5 h-3.5" })
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onOpenVideo,
+						title: "Play Full Video (YouTube)",
+						"aria-label": "Play full YouTube video",
+						className: "hidden sm:inline-flex p-1.5 rounded-md text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Video, { className: "w-3.5 h-3.5" })
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onOpenMusicView,
+						title: "Open Music Deck",
+						"aria-label": "Open Music Deck",
+						className: "p-1.5 rounded-md text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(Maximize2, { className: "w-3.5 h-3.5" })
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+						type: "button",
+						onClick: onStopAndClose,
+						title: "Stop & close music player",
+						"aria-label": "Close music player",
+						className: "p-1.5 rounded-md text-zinc-400 hover:text-red-500 hover:bg-red-500/10",
+						children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(X, { className: "w-3.5 h-3.5" })
+					})
+				]
+			})]
+		})]
+	})] });
+}
 // src/components/GoogleConfirmDialog.tsx
 function formatDateTime(iso) {
 	const date = new Date(iso);
@@ -64111,6 +64966,25 @@ function App() {
 	const [activeNearbyCategory, setActiveNearbyCategory] = (0, import_react.useState)(null);
 	const [locationError, setLocationError] = (0, import_react.useState)(null);
 	const [liveTrackingEnabled, setLiveTrackingEnabled] = (0, import_react.useState)(false);
+	const [musicQueue, setMusicQueue] = (0, import_react.useState)([]);
+	const [musicCurrentIndex, setMusicCurrentIndex] = (0, import_react.useState)(-1);
+	const [favoriteTracks, setFavoriteTracks] = usePersistentState("jarvis_favorite_tracks_v1", []);
+	const [isMusicPlaying, setIsMusicPlaying] = (0, import_react.useState)(false);
+	const [isMusicSearching, setIsMusicSearching] = (0, import_react.useState)(false);
+	const [musicSearchError, setMusicSearchError] = (0, import_react.useState)(null);
+	const [musicQueryLabel, setMusicQueryLabel] = (0, import_react.useState)("");
+	const [musicCurrentTime, setMusicCurrentTime] = (0, import_react.useState)(0);
+	const [musicDuration, setMusicDuration] = (0, import_react.useState)(0);
+	const [musicVolume, setMusicVolume] = (0, import_react.useState)(.85);
+	const [isMusicShuffled, setIsMusicShuffled] = (0, import_react.useState)(false);
+	const [musicRepeatMode, setMusicRepeatMode] = (0, import_react.useState)("off");
+	const [musicVideoOpen, setMusicVideoOpen] = (0, import_react.useState)(false);
+	const [activeYoutubeVideoId, setActiveYoutubeVideoId] = (0, import_react.useState)(null);
+	const musicAudioRef = (0, import_react.useRef)(null);
+	const musicQueueRef = (0, import_react.useRef)([]);
+	const musicIndexRef = (0, import_react.useRef)(-1);
+	const musicShuffledRef = (0, import_react.useRef)(false);
+	const musicRepeatRef = (0, import_react.useRef)("off");
 	const abortControllerRef = (0, import_react.useRef)(null);
 	const currentLocationRef = (0, import_react.useRef)(currentLocation);
 	const lastGeocodeCoordsRef = (0, import_react.useRef)(null);
@@ -64139,6 +65013,206 @@ function App() {
 	(0, import_react.useEffect)(() => {
 		smartHubSecretsRef.current = smartHubSecrets;
 	}, [smartHubSecrets]);
+	(0, import_react.useEffect)(() => {
+		musicQueueRef.current = musicQueue;
+	}, [musicQueue]);
+	(0, import_react.useEffect)(() => {
+		musicIndexRef.current = musicCurrentIndex;
+	}, [musicCurrentIndex]);
+	(0, import_react.useEffect)(() => {
+		musicShuffledRef.current = isMusicShuffled;
+	}, [isMusicShuffled]);
+	(0, import_react.useEffect)(() => {
+		musicRepeatRef.current = musicRepeatMode;
+	}, [musicRepeatMode]);
+	const currentMusicTrack = musicCurrentIndex >= 0 && musicCurrentIndex < musicQueue.length ? musicQueue[musicCurrentIndex] : null;
+	const ensureMusicAudio = (0, import_react.useCallback)(() => {
+		if (!musicAudioRef.current) {
+			const audio = new Audio();
+			audio.preload = "auto";
+			audio.volume = musicVolume;
+			musicAudioRef.current = audio;
+		}
+		return musicAudioRef.current;
+	}, []);
+	const syncMusicMediaSession = (0, import_react.useCallback)((track, playing) => {
+		if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+		if (!track) return;
+		try {
+			navigator.mediaSession.metadata = new MediaMetadata({
+				title: track.title,
+				artist: track.artist,
+				album: track.album || "JARVIS Music",
+				artwork: track.artworkUrl ? [{
+					src: track.artworkUrl,
+					sizes: "600x600",
+					type: "image/jpeg"
+				}] : []
+			});
+			navigator.mediaSession.playbackState = playing ? "playing" : "paused";
+		} catch {}
+	}, []);
+	const playMusicTrackAt = (0, import_react.useCallback)((track, list, index, autoPlay = true) => {
+		setMusicQueue(list);
+		setMusicCurrentIndex(index);
+		musicQueueRef.current = list;
+		musicIndexRef.current = index;
+		setMusicSearchError(null);
+		setActiveYoutubeVideoId(track.youtubeVideoId ?? null);
+		const audio = ensureMusicAudio();
+		if (track.previewUrl) {
+			audio.src = track.previewUrl;
+			audio.currentTime = 0;
+			setMusicCurrentTime(0);
+			setMusicDuration(track.durationMs ? Math.min(30, track.durationMs / 1e3) : 30);
+			if (autoPlay) audio.play().then(() => {
+				setIsMusicPlaying(true);
+				syncMusicMediaSession(track, true);
+			}).catch(() => {
+				setIsMusicPlaying(false);
+			});
+			else setIsMusicPlaying(false);
+		} else {
+			audio.pause();
+			setIsMusicPlaying(false);
+		}
+		if (!track.youtubeVideoId) apiFetch(`/api/music/youtube?q=${encodeURIComponent(`${track.title} ${track.artist}`)}`).then((r) => r.ok ? r.json() : null).then((data) => {
+			if (data?.videoId && musicQueueRef.current[musicIndexRef.current]?.id === track.id) setActiveYoutubeVideoId(data.videoId);
+		}).catch(() => {});
+	}, [ensureMusicAudio, syncMusicMediaSession]);
+	const playNextTrack = (0, import_react.useCallback)(() => {
+		const q = musicQueueRef.current;
+		if (q.length === 0) return;
+		const cur = musicIndexRef.current;
+		let nextIdx = cur + 1;
+		if (musicShuffledRef.current && q.length > 1) do
+			nextIdx = Math.floor(Math.random() * q.length);
+		while (nextIdx === cur);
+		else if (nextIdx >= q.length) nextIdx = 0;
+		playMusicTrackAt(q[nextIdx], q, nextIdx, true);
+	}, [playMusicTrackAt]);
+	const playPreviousTrack = (0, import_react.useCallback)(() => {
+		const q = musicQueueRef.current;
+		if (q.length === 0) return;
+		const cur = musicIndexRef.current;
+		const prevIdx = cur <= 0 ? q.length - 1 : cur - 1;
+		playMusicTrackAt(q[prevIdx], q, prevIdx, true);
+	}, [playMusicTrackAt]);
+	const toggleMusicPlayPause = (0, import_react.useCallback)(() => {
+		const audio = ensureMusicAudio();
+		const curTrack = musicQueueRef.current[musicIndexRef.current] || null;
+		if (!curTrack) return;
+		if (!audio.paused) {
+			audio.pause();
+			setIsMusicPlaying(false);
+			syncMusicMediaSession(curTrack, false);
+			return;
+		}
+		if (!audio.src && curTrack.previewUrl) audio.src = curTrack.previewUrl;
+		audio.play().then(() => {
+			setIsMusicPlaying(true);
+			syncMusicMediaSession(curTrack, true);
+		}).catch(() => {
+			setIsMusicPlaying(false);
+		});
+	}, [ensureMusicAudio, syncMusicMediaSession]);
+	const stopAndCloseMusic = (0, import_react.useCallback)(() => {
+		if (musicAudioRef.current) {
+			musicAudioRef.current.pause();
+			musicAudioRef.current.removeAttribute("src");
+		}
+		setIsMusicPlaying(false);
+		setMusicVideoOpen(false);
+		setMusicCurrentIndex(-1);
+		setMusicCurrentTime(0);
+		setMusicDuration(0);
+	}, []);
+	const searchAndPlayMusic = (0, import_react.useCallback)(async (query, options) => {
+		const cleanQuery = query.trim() || "Arijit Singh Bollywood Hits";
+		const autoPlay = options?.autoPlay !== false;
+		setMusicQueryLabel(cleanQuery);
+		setMusicSearchError(null);
+		if (options?.preloadedTracks && options.preloadedTracks.length > 0) {
+			const tracks = options.preloadedTracks;
+			if (options.preloadedYoutubeId && tracks[0]) tracks[0] = {
+				...tracks[0],
+				youtubeVideoId: options.preloadedYoutubeId
+			};
+			playMusicTrackAt(tracks[0], tracks, 0, autoPlay);
+			return tracks;
+		}
+		setIsMusicSearching(true);
+		try {
+			const resp = await apiFetch("/api/music/search", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					query: cleanQuery,
+					limit: 16
+				})
+			});
+			const data = await resp.json();
+			if (!resp.ok) throw new Error(data.error || "Music search failed.");
+			const tracks = Array.isArray(data.tracks) ? data.tracks : [];
+			if (tracks.length === 0) {
+				setMusicSearchError(`"${cleanQuery}" ke liye koi song nahi mila. Doosra naam try karein.`);
+				return [];
+			}
+			playMusicTrackAt(tracks[0], tracks, 0, autoPlay);
+			return tracks;
+		} catch (err) {
+			setMusicSearchError(err instanceof Error ? err.message : "Unable to load music tracks.");
+			return [];
+		} finally {
+			setIsMusicSearching(false);
+		}
+	}, [playMusicTrackAt]);
+	(0, import_react.useEffect)(() => {
+		const audio = ensureMusicAudio();
+		const onTime = () => setMusicCurrentTime(audio.currentTime || 0);
+		const onMeta = () => setMusicDuration(audio.duration || 30);
+		const onPlay = () => setIsMusicPlaying(true);
+		const onPause = () => setIsMusicPlaying(false);
+		const onEnded = () => {
+			const q = musicQueueRef.current;
+			const cur = musicIndexRef.current;
+			if (musicRepeatRef.current === "one" && q[cur]) {
+				audio.currentTime = 0;
+				audio.play().catch(() => {});
+				return;
+			}
+			if (q.length > 1 || musicRepeatRef.current === "all") {
+				if (cur < q.length - 1 || musicRepeatRef.current === "all" || musicShuffledRef.current) {
+					playNextTrack();
+					return;
+				}
+			}
+			setIsMusicPlaying(false);
+		};
+		audio.addEventListener("timeupdate", onTime);
+		audio.addEventListener("loadedmetadata", onMeta);
+		audio.addEventListener("play", onPlay);
+		audio.addEventListener("pause", onPause);
+		audio.addEventListener("ended", onEnded);
+		return () => {
+			audio.removeEventListener("timeupdate", onTime);
+			audio.removeEventListener("loadedmetadata", onMeta);
+			audio.removeEventListener("play", onPlay);
+			audio.removeEventListener("pause", onPause);
+			audio.removeEventListener("ended", onEnded);
+		};
+	}, [ensureMusicAudio, playNextTrack]);
+	(0, import_react.useEffect)(() => {
+		if (musicAudioRef.current) musicAudioRef.current.volume = musicVolume;
+	}, [musicVolume]);
+	(0, import_react.useEffect)(() => {
+		if (activeView === "music" && musicQueue.length === 0 && !isMusicSearching) searchAndPlayMusic("Arijit Singh Bollywood Hits", { autoPlay: false });
+	}, [
+		activeView,
+		musicQueue.length,
+		isMusicSearching,
+		searchAndPlayMusic
+	]);
 	(0, import_react.useEffect)(() => {
 		externalBridgeConfigRef.current = externalBridgeConfig;
 	}, [externalBridgeConfig]);
@@ -65345,33 +66419,89 @@ function App() {
 			return `Google Maps · "${destination}"`;
 		}
 		if (name === "play_media") {
-			const rawPlatform = String(args.platform || "youtube").toLowerCase();
-			const platform = rawPlatform === "spotify" ? "spotify" : rawPlatform === "ytmusic" || rawPlatform === "yt_music" ? "ytmusic" : "youtube";
-			const appId = platform === "spotify" ? "spotify" : platform === "ytmusic" ? "yt_music" : "youtube";
-			const appEntry = connectedApps.find((a) => a.id === appId);
-			if (appEntry && !appEntry.enabled) return `${appEntry.name} is paused in Apps — enable it first.`;
-			const query = String(args.query || "").trim();
-			const url = buildMediaUrl(platform, query);
-			const nativeUrl = platform === "spotify" ? query ? `spotify:search:${encodeURIComponent(query)}` : "spotify:" : platform === "youtube" ? query ? `vnd.youtube://results?search_query=${encodeURIComponent(query)}` : "vnd.youtube://" : void 0;
-			const appName = platform === "spotify" ? "Spotify" : platform === "ytmusic" ? "YouTube Music" : "YouTube";
-			args.launchUrl = url;
-			args.isDirectProtocol = false;
-			triggerAppAnchor(url);
-			setPendingAppLaunch({
-				id: crypto.randomUUID(),
-				appId,
-				appName,
-				actionLabel: query ? `Play on ${appName}` : `Open ${appName}`,
-				detail: query || `Launch ${appName}`,
-				url,
-				nativeUrl,
-				category: "media",
-				isDirectProtocol: false,
-				shareTitle: query || appName,
-				shareText: url,
-				createdAt: Date.now()
+			const rawPlatform = String(args.platform || "jarvis").toLowerCase();
+			const query = String(args.query || "Arijit Singh Hindi Hits").trim();
+			const preloadedTracks = Array.isArray(args.tracks) ? args.tracks : void 0;
+			const preloadedYoutubeId = typeof args.youtubeVideoId === "string" ? args.youtubeVideoId : null;
+			searchAndPlayMusic(query, {
+				autoPlay: true,
+				preloadedTracks,
+				preloadedYoutubeId
 			});
-			return `${appName} · "${query || "Home"}"`;
+			if (rawPlatform === "spotify" || rawPlatform === "ytmusic" || rawPlatform === "yt_music" || rawPlatform === "youtube") {
+				const platform = rawPlatform === "spotify" ? "spotify" : rawPlatform === "ytmusic" || rawPlatform === "yt_music" ? "ytmusic" : "youtube";
+				const appId = platform === "spotify" ? "spotify" : platform === "ytmusic" ? "yt_music" : "youtube";
+				const appEntry = connectedApps.find((a) => a.id === appId);
+				if (appEntry && !appEntry.enabled) return `${appEntry.name} is paused in Apps — playing inside Jarvis Music instead.`;
+				const url = buildMediaUrl(platform, query);
+				const nativeUrl = platform === "spotify" ? query ? `spotify:search:${encodeURIComponent(query)}` : "spotify:" : platform === "youtube" ? query ? `vnd.youtube://results?search_query=${encodeURIComponent(query)}` : "vnd.youtube://" : void 0;
+				const appName = platform === "spotify" ? "Spotify" : platform === "ytmusic" ? "YouTube Music" : "YouTube";
+				args.launchUrl = url;
+				args.isDirectProtocol = false;
+				triggerAppAnchor(url);
+				setPendingAppLaunch({
+					id: crypto.randomUUID(),
+					appId,
+					appName,
+					actionLabel: query ? `Play on ${appName}` : `Open ${appName}`,
+					detail: query || `Launch ${appName}`,
+					url,
+					nativeUrl,
+					category: "media",
+					isDirectProtocol: false,
+					shareTitle: query || appName,
+					shareText: url,
+					createdAt: Date.now()
+				});
+				return `Playing "${query}" in Jarvis & ${appName}`;
+			}
+			const firstMatched = preloadedTracks?.[0];
+			return firstMatched ? `Playing "${firstMatched.title}" · ${firstMatched.artist}` : `Playing "${query || "Music"}" in Jarvis Music`;
+		}
+		if (name === "control_music") {
+			const action = String(args.action || "pause").toLowerCase();
+			if (action === "pause") {
+				if (musicAudioRef.current && !musicAudioRef.current.paused) musicAudioRef.current.pause();
+				setIsMusicPlaying(false);
+				return "Music paused";
+			}
+			if (action === "resume" || action === "play") {
+				if (musicQueueRef.current.length === 0) {
+					searchAndPlayMusic("Arijit Singh Bollywood Hits", { autoPlay: true });
+					return "Started music playback";
+				}
+				if (musicAudioRef.current?.paused) toggleMusicPlayPause();
+				return "Resumed music playback";
+			}
+			if (action === "next" || action === "skip") {
+				playNextTrack();
+				return "Skipped to next song";
+			}
+			if (action === "previous" || action === "prev" || action === "back") {
+				playPreviousTrack();
+				return "Playing previous song";
+			}
+			if (action === "stop" || action === "close") {
+				stopAndCloseMusic();
+				return "Stopped music player";
+			}
+			if (action === "shuffle") {
+				setIsMusicShuffled((s) => !s);
+				return "Toggled music shuffle";
+			}
+			if (action === "repeat") {
+				setMusicRepeatMode((r) => r === "off" ? "all" : r === "all" ? "one" : "off");
+				return "Updated music repeat mode";
+			}
+			if (action === "video_mode" || action === "video") {
+				setMusicVideoOpen(true);
+				return "Opened full song video player";
+			}
+			if (action === "open_music_view") {
+				setActiveView("music");
+				return "Opened Music deck";
+			}
+			return `Music control · ${action}`;
 		}
 		if (name === "open_app") {
 			const appQuery = String(args.appName || "").trim();
@@ -65603,6 +66733,7 @@ function App() {
 				const validViews = [
 					"chat",
 					"voice",
+					"music",
 					"vision",
 					"location",
 					"home",
@@ -66745,7 +67876,7 @@ function App() {
 			reuseUserMsg: targetUserMsg
 		});
 	};
-	const contextTitle = activeView === "chat" ? activeConversation?.title || profile.assistantName || "Jarvis" : activeView === "voice" ? `${profile.assistantName || "Jarvis"} · Live Voice` : activeView === "vision" ? "Vision & Neural CV" : activeView === "location" ? "Live GPS Location" : activeView === "home" ? "Smart Home & IoT" : activeView === "apps" ? "Connected Apps" : activeView === "calls" ? "Calls & Contacts" : activeView === "google" ? "Google Workspace" : activeView === "workspace" ? "Tasks & Notes" : activeView === "permissions" ? "Security & Permissions" : "Memory & Persona";
+	const contextTitle = activeView === "chat" ? activeConversation?.title || profile.assistantName || "Jarvis" : activeView === "voice" ? `${profile.assistantName || "Jarvis"} · Live Voice` : activeView === "music" ? "JARVIS Music Player" : activeView === "vision" ? "Vision & Neural CV" : activeView === "location" ? "Live GPS Location" : activeView === "home" ? "Smart Home & IoT" : activeView === "apps" ? "Connected Apps" : activeView === "calls" ? "Calls & Contacts" : activeView === "google" ? "Google Workspace" : activeView === "workspace" ? "Tasks & Notes" : activeView === "permissions" ? "Security & Permissions" : "Memory & Persona";
 	const googleWorkspaceSnapshot = !needsGoogleAuth ? {
 		connectedEmail: googleUser?.email || googleUser?.displayName || void 0,
 		events: googleEvents,
@@ -66757,7 +67888,7 @@ function App() {
 	const cameraPolicyLevel = systemPermissions.find((p) => p.id === "camera")?.accessLevel || "allow";
 	const geolocationPolicyLevel = systemPermissions.find((p) => p.id === "geolocation")?.accessLevel || "allow";
 	return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-		className: "h-screen w-screen overflow-hidden flex hud-canvas text-zinc-900 dark:text-zinc-100",
+		className: "h-screen supports-[height:100dvh]:h-[100dvh] w-screen overflow-hidden flex hud-canvas text-zinc-900 dark:text-zinc-100",
 		children: [
 			/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Sidebar, {
 				conversations,
@@ -66778,94 +67909,9 @@ function App() {
 				className: "flex-1 flex flex-col min-w-0 h-full",
 				children: [
 					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Header, {
-						activeView,
-						onChangeView: setActiveView,
 						contextTitle,
-						openTasksCount,
-						memoryCount: memories.length,
 						onNewChat: handleNewChat,
 						onOpenMobileSidebar: () => setMobileSidebarOpen(true)
-					}),
-					activeView !== "voice" && (profile.alwaysActive !== false || voiceHudState.status !== "idle") && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-						className: "h-9 shrink-0 px-4 sm:px-6 border-b border-zinc-200/80 dark:border-sky-500/20 bg-white/80 dark:bg-[#070E18]/90 backdrop-blur-md flex items-center justify-between gap-2 text-xs",
-						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-2 min-w-0",
-							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(JarvisCore, {
-								size: "xs",
-								micLevel: voiceHudState.micLevel,
-								aiLevel: voiceHudState.aiLevel,
-								active: voiceHudState.status === "active",
-								label: profile.assistantName || "Jarvis",
-								onClick: () => setActiveView("voice")
-							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-								className: "font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 truncate",
-								children: voiceHudState.voiceGateStatus === "rejected" ? "Other voice blocked · Owner only" : voiceHudState.voiceGateStatus === "verifying" ? "Verifying owner voice..." : voiceHudState.status === "active" ? voiceHudState.aiLevel > .05 ? `${profile.assistantName || "Jarvis"} speaking` : voiceHudState.isMuted ? "Always Active · Muted" : profile.voiceLockEnabled && profile.ownerVoicePrint ? "My Voice Only · Listening" : "Always Active · Listening" : voiceHudState.needsGesture ? "Always Active · Tap Activate" : voiceHudState.isReconnecting || voiceHudState.status === "connecting" ? "Reconnecting live voice..." : voiceHudState.status === "error" ? "Voice paused · Tap Activate" : "Always Active · Standby"
-							})]
-						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
-							className: "flex items-center gap-1.5 shrink-0",
-							children: [
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									onClick: () => {
-										if (profile.ownerVoicePrint?.audioBase64) setProfile((p) => ({
-											...p,
-											voiceLockEnabled: !p.voiceLockEnabled
-										}));
-										else setActiveView("voice");
-									},
-									title: profile.ownerVoicePrint ? profile.voiceLockEnabled ? "Owner Voice Lock ON (Sirf aapki awaaz sunega) — Tap to pause" : "Owner Voice Lock OFF — Tap to enable" : "Set up My Voice Only lock (4.5s)",
-									className: `inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${voiceHudState.voiceGateStatus === "rejected" ? "border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300" : profile.voiceLockEnabled && profile.ownerVoicePrint ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20" : "border-zinc-200 dark:border-sky-500/25 text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10"}`,
-									children: voiceHudState.voiceGateStatus === "rejected" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "hidden sm:inline",
-										children: "Blocked"
-									})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "hidden sm:inline",
-										children: profile.ownerVoicePrint ? profile.voiceLockEnabled ? "My Voice" : "Lock Off" : "Voice Lock"
-									})] })
-								}),
-								voiceHudState.status === "active" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									onClick: () => setVoiceMuteTick((t) => t + 1),
-									className: `inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${voiceHudState.isMuted ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300" : "border-zinc-200 dark:border-sky-500/30 bg-zinc-50 dark:bg-sky-500/10 text-zinc-700 dark:text-sky-200 hover:bg-zinc-100 dark:hover:bg-sky-500/20"}`,
-									children: voiceHudState.isMuted ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MicOff, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unmute" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Mute" })] })
-								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									onClick: () => setVoiceActivateTick((t) => t + 1),
-									className: "inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-medium transition-colors whitespace-nowrap",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Activate" })]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
-									type: "button",
-									onClick: () => screenShare.isSharing ? screenShare.stopScreenShare() : void screenShare.startScreenShare(),
-									disabled: screenPolicyLevel === "deny",
-									title: screenShare.isSharing ? "Stop live screen share" : "Give Jarvis screen access",
-									className: `inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${screenShare.isSharing ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30" : "text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10"}`,
-									children: screenShare.isSharing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MonitorOff, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "hidden sm:inline",
-										children: "Screen Live"
-									})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Monitor, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "hidden sm:inline",
-										children: "Share Screen"
-									})] })
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									onClick: () => setLockScreenOpen(true),
-									title: "Open OLED Lock Screen Mode",
-									className: "inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10 transition-colors whitespace-nowrap",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
-										className: "hidden sm:inline",
-										children: "Lock HUD"
-									})]
-								}),
-								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
-									type: "button",
-									onClick: () => setActiveView("voice"),
-									className: "inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 transition-colors whitespace-nowrap",
-									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AudioLines, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Voice" })]
-								})
-							]
-						})]
 					}),
 					screenShare.error && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 						className: "px-4 sm:px-6 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300 shrink-0",
@@ -66957,6 +68003,42 @@ function App() {
 						onRecordVisionAudit: (action, outcome, detail) => recordPermissionAudit("camera", "user", action, outcome, detail),
 						onToolAction: executeToolAction,
 						onUpdateProfile: setProfile
+					}),
+					activeView === "music" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(MusicView, {
+						queue: musicQueue,
+						currentIndex: musicCurrentIndex,
+						currentTrack: currentMusicTrack,
+						favorites: favoriteTracks,
+						isPlaying: isMusicPlaying,
+						isSearching: isMusicSearching,
+						searchError: musicSearchError,
+						queryLabel: musicQueryLabel,
+						currentTime: musicCurrentTime,
+						duration: musicDuration,
+						volume: musicVolume,
+						isShuffled: isMusicShuffled,
+						repeatMode: musicRepeatMode,
+						activeYoutubeVideoId,
+						onSearch: (q) => void searchAndPlayMusic(q, { autoPlay: true }),
+						onSelectTrack: (track, list, idx) => playMusicTrackAt(track, list, idx, true),
+						onTogglePlay: toggleMusicPlayPause,
+						onNext: playNextTrack,
+						onPrevious: playPreviousTrack,
+						onSeek: (sec) => {
+							if (musicAudioRef.current) {
+								musicAudioRef.current.currentTime = sec;
+								setMusicCurrentTime(sec);
+							}
+						},
+						onVolumeChange: setMusicVolume,
+						onToggleShuffle: () => setIsMusicShuffled((s) => !s),
+						onCycleRepeat: () => setMusicRepeatMode((r) => r === "off" ? "all" : r === "all" ? "one" : "off"),
+						onToggleFavorite: (track) => setFavoriteTracks((prev) => prev.some((f) => f.id === track.id) ? prev.filter((f) => f.id !== track.id) : [track, ...prev]),
+						onOpenVideo: () => setMusicVideoOpen(true),
+						onSingAiSong: () => {
+							setActiveView("chat");
+							handleSingSong("A soulful Bollywood romantic melody");
+						}
 					}),
 					activeView === "vision" && /* @__PURE__ */ (0, import_jsx_runtime.jsx)(VisionView, {
 						scans: visionScans,
@@ -67161,6 +68243,108 @@ function App() {
 						onRunRepairActions: (ids) => void runRepairActions(ids),
 						onAskAiDiagnosis: () => void runAiRootCauseDiagnosis(),
 						onClearIncidents: clearJarvisIncidents
+					}),
+					activeView !== "voice" && (profile.alwaysActive !== false || voiceHudState.status !== "idle") && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+						className: "min-h-9 shrink-0 px-3 sm:px-6 py-1 border-t border-zinc-200/80 dark:border-sky-500/20 bg-white/85 dark:bg-[#070E18]/95 backdrop-blur-md flex items-center justify-between gap-2 text-xs",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-2 min-w-0",
+							children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(JarvisCore, {
+								size: "xs",
+								micLevel: voiceHudState.micLevel,
+								aiLevel: voiceHudState.aiLevel,
+								active: voiceHudState.status === "active",
+								label: profile.assistantName || "Jarvis",
+								onClick: () => setActiveView("voice")
+							}), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+								className: "font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 truncate",
+								children: voiceHudState.voiceGateStatus === "rejected" ? "Other voice blocked · Owner only" : voiceHudState.voiceGateStatus === "verifying" ? "Verifying owner voice..." : voiceHudState.status === "active" ? voiceHudState.aiLevel > .05 ? `${profile.assistantName || "Jarvis"} speaking` : voiceHudState.isMuted ? "Always Active · Muted" : profile.voiceLockEnabled && profile.ownerVoicePrint ? "My Voice Only · Listening" : "Always Active · Listening" : voiceHudState.needsGesture ? "Always Active · Tap Activate" : voiceHudState.isReconnecting || voiceHudState.status === "connecting" ? "Reconnecting live voice..." : voiceHudState.status === "error" ? "Voice paused · Tap Activate" : "Always Active · Standby"
+							})]
+						}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
+							className: "flex items-center gap-1.5 shrink-0 overflow-x-auto",
+							children: [
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => {
+										if (profile.ownerVoicePrint?.audioBase64) setProfile((p) => ({
+											...p,
+											voiceLockEnabled: !p.voiceLockEnabled
+										}));
+										else setActiveView("voice");
+									},
+									title: profile.ownerVoicePrint ? profile.voiceLockEnabled ? "Owner Voice Lock ON (Sirf aapki awaaz sunega) — Tap to pause" : "Owner Voice Lock OFF — Tap to enable" : "Set up My Voice Only lock (4.5s)",
+									className: `inline-flex items-center gap-1 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${voiceHudState.voiceGateStatus === "rejected" ? "border-amber-500/50 bg-amber-500/15 text-amber-700 dark:text-amber-300" : profile.voiceLockEnabled && profile.ownerVoicePrint ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20" : "border-zinc-200 dark:border-sky-500/25 text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10"}`,
+									children: voiceHudState.voiceGateStatus === "rejected" ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldAlert, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "hidden sm:inline",
+										children: "Blocked"
+									})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(ShieldCheck, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "hidden sm:inline",
+										children: profile.ownerVoicePrint ? profile.voiceLockEnabled ? "My Voice" : "Lock Off" : "Voice Lock"
+									})] })
+								}),
+								voiceHudState.status === "active" ? /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => setVoiceMuteTick((t) => t + 1),
+									className: `inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${voiceHudState.isMuted ? "border-amber-500/40 bg-amber-500/10 text-amber-600 dark:text-amber-300" : "border-zinc-200 dark:border-sky-500/30 bg-zinc-50 dark:bg-sky-500/10 text-zinc-700 dark:text-sky-200 hover:bg-zinc-100 dark:hover:bg-sky-500/20"}`,
+									children: voiceHudState.isMuted ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MicOff, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Unmute" })] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Mute" })] })
+								}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => setVoiceActivateTick((t) => t + 1),
+									className: "inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-medium transition-colors whitespace-nowrap",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Mic, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Activate" })]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+									type: "button",
+									onClick: () => screenShare.isSharing ? screenShare.stopScreenShare() : void screenShare.startScreenShare(),
+									disabled: screenPolicyLevel === "deny",
+									title: screenShare.isSharing ? "Stop live screen share" : "Give Jarvis screen access",
+									className: `inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap disabled:opacity-40 ${screenShare.isSharing ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30" : "text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10"}`,
+									children: screenShare.isSharing ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MonitorOff, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "hidden sm:inline",
+										children: "Screen Live"
+									})] }) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Monitor, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "hidden sm:inline",
+										children: "Share Screen"
+									})] })
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => setLockScreenOpen(true),
+									title: "Open OLED Lock Screen Mode",
+									className: "inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10 transition-colors whitespace-nowrap",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Lock, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", {
+										className: "hidden sm:inline",
+										children: "Lock HUD"
+									})]
+								}),
+								/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+									type: "button",
+									onClick: () => setActiveView("voice"),
+									className: "inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-sky-600 dark:text-sky-400 hover:bg-sky-500/10 transition-colors whitespace-nowrap",
+									children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(AudioLines, { className: "w-3 h-3" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Voice" })]
+								})
+							]
+						})]
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(MusicPlayerBar, {
+						track: currentMusicTrack,
+						isPlaying: isMusicPlaying,
+						currentTime: musicCurrentTime,
+						duration: musicDuration,
+						videoOpen: musicVideoOpen,
+						youtubeVideoId: activeYoutubeVideoId,
+						onTogglePlay: toggleMusicPlayPause,
+						onNext: playNextTrack,
+						onPrevious: playPreviousTrack,
+						onOpenMusicView: () => setActiveView("music"),
+						onOpenVideo: () => setMusicVideoOpen(true),
+						onCloseVideo: () => setMusicVideoOpen(false),
+						onStopAndClose: stopAndCloseMusic
+					}),
+					/* @__PURE__ */ (0, import_jsx_runtime.jsx)(BottomNavTabs, {
+						activeView,
+						onChangeView: setActiveView,
+						openTasksCount,
+						memoryCount: memories.length
 					})
 				]
 			}),

@@ -1,6 +1,7 @@
 export type ViewMode =
   | 'chat'
   | 'voice'
+  | 'music'
   | 'vision'
   | 'location'
   | 'home'
@@ -86,6 +87,7 @@ export interface ToolAction {
     | 'send_sms'
     | 'navigate_maps'
     | 'play_media'
+    | 'control_music'
     | 'share_content'
     | 'control_smart_device'
     | 'run_smart_routine'
@@ -162,6 +164,22 @@ export interface GeneratedSongItem {
   createdAt: number;
   isLoading?: boolean;
   error?: string;
+}
+
+export interface MusicTrack {
+  id: string;
+  title: string;
+  artist: string;
+  album?: string;
+  artworkUrl?: string;
+  previewUrl?: string;
+  durationMs?: number;
+  genre?: string;
+  releaseYear?: string;
+  appleMusicUrl?: string;
+  youtubeVideoId?: string | null;
+  youtubeSearchUrl?: string;
+  spotifySearchUrl?: string;
 }
 
 export interface NearbyPlaceItem {

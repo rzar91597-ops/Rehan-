@@ -245,6 +245,7 @@ export function mapToolToPermission(
     case 'open_app':
     case 'close_app':
     case 'play_media':
+    case 'control_music':
     case 'share_content':
     case 'save_memory':
     case 'create_task':

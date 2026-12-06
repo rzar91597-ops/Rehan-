@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.view.Window;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import java.util.ArrayList;
@@ -31,6 +32,7 @@ public class MainActivity extends BridgeActivity {
         if (window == null) {
             return;
         }
+        WindowCompat.setDecorFitsSystemWindows(window, true);
         int darkBg = Color.parseColor("#050911");
         window.setStatusBarColor(darkBg);
         window.setNavigationBarColor(darkBg);
