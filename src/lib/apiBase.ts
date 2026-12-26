@@ -1,7 +1,7 @@
 import { Capacitor } from '@capacitor/core';
 
 const DEFAULT_NATIVE_BACKEND_URL =
-  'https://ais-pre-n4432nq36lg4hzju23thi5-139790000955.asia-northeast1.run.app';
+  'https://jarvis-rehan-rza.onrender.com';
 const STORAGE_KEY = 'jarvis_backend_url';
 
 function normalizeBaseUrl(raw?: string | null): string {
