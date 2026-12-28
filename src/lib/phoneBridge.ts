@@ -87,6 +87,7 @@ interface JarvisPhoneNativePlugin {
     ok: boolean;
     mode: 'whatsapp_app' | 'whatsapp_web';
   }>;
+  openAppSettings(): Promise<{ ok: boolean }>;
 }
 
 const JarvisPhoneNative =
@@ -179,7 +180,7 @@ export async function fetchDeviceCallLog(limit = 60): Promise<{
   }
 }
 
-export async function fetchDeviceContacts(limit = 300): Promise<{
+export async function fetchDeviceContacts(limit = 1000): Promise<{
   granted: boolean;
   contacts: Array<Omit<ContactItem, 'createdAt'>>;
   error?: string;
@@ -297,4 +298,14 @@ export async function executeWhatsAppMessage(
     ok: launched,
     mode: 'whatsapp_web',
   };
+}
+
+export async function openPhoneAppSettings(): Promise<boolean> {
+  if (!isNativeCapacitorApp()) return false;
+  try {
+    const res = await JarvisPhoneNative.openAppSettings();
+    return Boolean(res.ok);
+  } catch {
+    return false;
+  }
 }

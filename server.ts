@@ -164,14 +164,24 @@ const toolDeclarations: FunctionDeclaration[] = [
   {
     name: 'place_call',
     description:
-      'Place a phone call directly to a saved contact, a recent Call Log entry (including "last call", "last missed call", or recent caller name), or a phone number.',
+      'Place a phone call directly from the user Call Log (including "last call", "last missed call", "last incoming", "last outgoing", or caller name), a saved contact, or a phone number.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         target: {
           type: Type.STRING,
           description:
-            'Contact name, Call Log caller name, "last call", "last missed call", or phone number to dial.',
+            'Caller name from Call Log, Contact name, "last call", "last missed call", or phone number to dial.',
+        },
+        preferCallLog: {
+          type: Type.BOOLEAN,
+          description:
+            'Set true when the user wants to dial directly from their Call Log or recent calls.',
+        },
+        callTypeFilter: {
+          type: Type.STRING,
+          description:
+            'Optional call log filter: any, missed, incoming, or outgoing.',
         },
       },
       required: ['target'],
@@ -1347,7 +1357,7 @@ function buildSystemInstruction(
   const contactBlock =
     contacts.length > 0
       ? contacts
-          .slice(0, 30)
+          .slice(0, 120)
           .map((c) => `- ${c.name} (${c.relation}): ${c.phone}`)
           .join('\n')
       : '- No saved contacts yet.';
@@ -1581,7 +1591,7 @@ function buildSystemInstruction(
     '- Use `set_app_control` to switch light/dark theme or open chat, voice, music, vision, location, home, apps, calls, google, workspace, memory, or permissions view if requested.',
     '- Current GPS Location (`get_current_location`): Whenever the user asks where they are ("Mai kahan hoon?", "Where am I?", "Meri current location batao", "Mera address kya hai?") or asks for nearby hospitals/ATMs/petrol pumps/restaurants, ALWAYS call `get_current_location` (`refresh: true`) and answer clearly using the Live User GPS Location details (street, area, city, state, pincode, accuracy). Never fabricate or guess an address when GPS coordinates are unavailable.',
     '- Current Time & Date (`get_current_time`): Whenever the user asks for the current time, date, or day ("Time kya hua hai?", "Abhi kitne baje hain?", "What time is it?", "Aaj kya date hai?"), ALWAYS call `get_current_time` so you give the exact up-to-the-second local time on their phone.',
-    '- Calling from Call Log & Contacts (`place_call`): Whenever the user asks to call someone ("Mom ko call lagao", "Call Rahul", "Last call pe wapas call lagao", "Missed call ko call karo", "Call log se Rahul ko phone lagao"), call `place_call` immediately. It resolves Saved Contacts AND Recent Phone Call Log entries (including "last call" / "last missed call") and places the call directly on Android APK.',
+    '- Calling Directly from Call Log (`place_call`): Whenever the user asks to call someone ("Mom ko call lagao", "Mere call log se call lagao", "Last call pe wapas call lagao", "Missed call ko call karo", "Call log se Rahul ko phone lagao"), call `place_call` immediately (set `preferCallLog: true` whenever they refer to call log / recent / missed / incoming / outgoing calls). It reads the live Android Call Log and places the call directly.',
     '- Use `schedule_calendar_event`, `send_email`, or `create_google_task` when the user asks to schedule a Google Calendar event, send a Gmail message, or add a Google Task (the app will ask the user to review and confirm before saving or sending).',
     '- Be honest about device limits: if a smart home device is not registered yet or needs a Home Assistant/MQTT/Webhook hub configured in the Home tab, say so clearly and offer to open the Home tab.',
     '- Use `generate_svg_image` whenever the user asks to generate, create, draw, design, or show custom artwork, illustrations, icons, logos, diagrams, charts, or SVG/PNG graphics.',
@@ -2138,10 +2148,15 @@ function stripHtmlTags(raw: string): string {
   return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+function isAllowedWikimediaHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return host === 'upload.wikimedia.org' || host === 'thumb.wikimedia.org';
+}
+
 function toProxiedWikimediaUrl(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:' || parsed.hostname !== 'upload.wikimedia.org') {
+    if (parsed.protocol !== 'https:' || !isAllowedWikimediaHost(parsed.hostname)) {
       return null;
     }
     return `/api/photos/image?url=${encodeURIComponent(parsed.toString())}`;
@@ -5920,7 +5935,7 @@ async function startServer() {
       }
       if (
         parsed.protocol !== 'https:' ||
-        parsed.hostname !== 'upload.wikimedia.org'
+        !isAllowedWikimediaHost(parsed.hostname)
       ) {
         res.status(403).send('Disallowed image host.');
         return;

@@ -11904,7 +11904,7 @@ var CapacitorHttpPluginWeb = class extends WebPlugin {
 };
 registerPlugin("CapacitorHttp", { web: () => new CapacitorHttpPluginWeb() });
 // src/lib/apiBase.ts
-var DEFAULT_NATIVE_BACKEND_URL = "https://ais-pre-n4432nq36lg4hzju23thi5-139790000955.asia-northeast1.run.app";
+var DEFAULT_NATIVE_BACKEND_URL = "https://jarvis-rehan-rza.onrender.com";
 var STORAGE_KEY = "jarvis_backend_url";
 function normalizeBaseUrl(raw) {
 	const trimmed = (raw || "").trim();
@@ -40050,6 +40050,7 @@ function ChatView({ messages, isGenerating, onSendMessage, onGenerateGraphic, on
 	const [speakingMessageId, setSpeakingMessageId] = (0, import_react.useState)(null);
 	const [loadingTtsId, setLoadingTtsId] = (0, import_react.useState)(null);
 	const audioRef = (0, import_react.useRef)(null);
+	const ttsAbortRef = (0, import_react.useRef)(null);
 	const autoSpokenIdsRef = (0, import_react.useRef)(/* @__PURE__ */ new Set());
 	const bottomRef = (0, import_react.useRef)(null);
 	const textareaRef = (0, import_react.useRef)(null);
@@ -40240,23 +40241,40 @@ function ChatView({ messages, isGenerating, onSendMessage, onGenerateGraphic, on
 		} catch {}
 	};
 	const handleSpeak = async (msg) => {
+		if (loadingTtsId === msg.id) {
+			ttsAbortRef.current?.abort();
+			ttsAbortRef.current = null;
+			setLoadingTtsId(null);
+			return;
+		}
 		if (speakingMessageId === msg.id) {
 			audioRef.current?.pause();
 			audioRef.current = null;
+			if (typeof window !== "undefined" && "speechSynthesis" in window) window.speechSynthesis.cancel();
 			setSpeakingMessageId(null);
 			return;
 		}
+		ttsAbortRef.current?.abort();
+		ttsAbortRef.current = null;
 		if (audioRef.current) {
 			audioRef.current.pause();
 			audioRef.current = null;
 			setSpeakingMessageId(null);
 		}
+		const controller = new AbortController();
+		ttsAbortRef.current = controller;
+		let timedOut = false;
+		const timeoutId = window.setTimeout(() => {
+			timedOut = true;
+			controller.abort();
+		}, 14e3);
 		setLoadingTtsId(msg.id);
 		setVoiceError(null);
 		try {
 			const resp = await apiFetch("/api/tts", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
+				signal: controller.signal,
 				body: JSON.stringify({
 					text: msg.content,
 					voiceName: profile.voiceName || "Charon"
@@ -40277,9 +40295,21 @@ function ChatView({ messages, isGenerating, onSendMessage, onGenerateGraphic, on
 			};
 			await audio.play();
 		} catch (err) {
-			setVoiceError(err instanceof Error ? err.message : "Speech playback failed.");
+			if (err?.name === "AbortError" && !timedOut) return;
+			if (typeof window !== "undefined" && "speechSynthesis" in window && msg.content.trim()) try {
+				window.speechSynthesis.cancel();
+				const utter = new SpeechSynthesisUtterance(msg.content.slice(0, 1200));
+				utter.onend = () => setSpeakingMessageId(null);
+				utter.onerror = () => setSpeakingMessageId(null);
+				setSpeakingMessageId(msg.id);
+				window.speechSynthesis.speak(utter);
+				return;
+			} catch {}
+			setVoiceError(timedOut ? "Audio loading took too long. Please tap Listen again." : err instanceof Error ? err.message : "Speech playback failed.");
 		} finally {
-			setLoadingTtsId(null);
+			window.clearTimeout(timeoutId);
+			if (ttsAbortRef.current === controller) ttsAbortRef.current = null;
+			setLoadingTtsId((current) => current === msg.id ? null : current);
 		}
 	};
 	const assistantName = profile.assistantName?.trim() || "Jarvis";
@@ -40533,6 +40563,7 @@ function ChatView({ messages, isGenerating, onSendMessage, onGenerateGraphic, on
 													}),
 													act.name === "place_call" && typeof act.args?.resolvedPhone === "string" && act.args.resolvedPhone && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
 														href: `tel:${act.args.resolvedPhone}`,
+														target: typeof window !== "undefined" && window.self !== window.top ? "_top" : void 0,
 														className: "ml-auto inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:underline font-medium shrink-0",
 														children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Dial Now" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)(ExternalLink, { className: "w-3 h-3" })]
 													}),
@@ -54767,7 +54798,7 @@ function formatCallTimestamp(ts) {
 		day: "numeric"
 	})} · ${timeStr}`;
 }
-function CallsView({ contacts, callLogs, googleUser, needsGoogleAuth, isSyncingContacts, isSyncingCallLog = false, phoneBridgeStatus, contactSyncStatus, onConnectGoogleContacts, onSyncGoogleContacts, onDisconnectGoogle, onSyncDeviceCallLogAndContacts, onImportContactsBulk, onReportContactError, onAddContact, onDeleteContact, onPlaceCall, onSendMessage }) {
+function CallsView({ contacts, callLogs, googleUser, needsGoogleAuth, isSyncingContacts, isSyncingCallLog = false, phoneBridgeStatus, contactSyncStatus, onConnectGoogleContacts, onSyncGoogleContacts, onDisconnectGoogle, onSyncDeviceCallLogAndContacts, onOpenPhoneAppSettings, onImportContactsBulk, onReportContactError, onAddContact, onDeleteContact, onPlaceCall, onSendMessage }) {
 	const [dialNumber, setDialNumber] = (0, import_react.useState)("");
 	const [dialMessage, setDialMessage] = (0, import_react.useState)("");
 	const [showDialMessageBox, setShowDialMessageBox] = (0, import_react.useState)(false);
@@ -54878,7 +54909,7 @@ function CallsView({ contacts, callLogs, googleUser, needsGoogleAuth, isSyncingC
 			children: /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 				className: "grid grid-cols-1 lg:grid-cols-12 gap-6",
 				children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-					className: "lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#09101B]/90 border border-zinc-200 dark:border-sky-500/25 hud-corners backdrop-blur-md space-y-4 h-fit",
+					className: "order-2 lg:order-1 lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#09101B]/90 border border-zinc-200 dark:border-sky-500/25 hud-corners backdrop-blur-md space-y-4 h-fit",
 					children: [
 						/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", {
 							className: "font-display text-base font-semibold text-zinc-900 dark:text-zinc-100",
@@ -54981,7 +55012,7 @@ function CallsView({ contacts, callLogs, googleUser, needsGoogleAuth, isSyncingC
 						})
 					]
 				}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", {
-					className: "lg:col-span-7 space-y-6",
+					className: "order-1 lg:order-2 lg:col-span-7 space-y-6",
 					children: [
 						composerTarget && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 							className: "p-4 rounded-xl bg-white dark:bg-[#09101B]/95 border border-sky-500/40 hud-corners space-y-3 shadow-lg",
@@ -55094,6 +55125,12 @@ function CallsView({ contacts, callLogs, googleUser, needsGoogleAuth, isSyncingC
 												"Direct SMS: ",
 												phoneBridgeStatus.sendSms ? "Ready" : "Composer"
 											]
+										}),
+										onOpenPhoneAppSettings && (!phoneBridgeStatus.readCallLog || !phoneBridgeStatus.callPhone || !phoneBridgeStatus.sendSms) && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", {
+											type: "button",
+											onClick: onOpenPhoneAppSettings,
+											className: "inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-600 dark:text-amber-400 font-medium transition-colors",
+											children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "App Permissions" })
 										})
 									]
 								}),
@@ -55576,9 +55613,14 @@ function CallScreenOverlay({ call, onClose, onRedial }) {
 				}),
 				/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", {
 					className: "px-6 pb-6 flex items-center gap-3",
-					children: [/* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
-						href: `tel:${cleanPhone}`,
+					children: [isNativeCapacitorApp() ? /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
+						type: "button",
 						onClick: () => onRedial(cleanPhone),
+						className: "flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium transition-colors whitespace-nowrap",
+						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Phone, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Call on Phone" })]
+					}) : /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("a", {
+						href: `tel:${cleanPhone}`,
+						target: typeof window !== "undefined" && window.self !== window.top ? "_top" : void 0,
 						className: "flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium transition-colors whitespace-nowrap",
 						children: [/* @__PURE__ */ (0, import_jsx_runtime.jsx)(Phone, { className: "w-4 h-4" }), /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { children: "Call on Phone" })]
 					}), /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("button", {
@@ -58602,13 +58644,39 @@ function normalizePhoneForWhatsApp(rawPhone) {
 	if (digitsOnly.startsWith("0") && digitsOnly.length === 11) return `91${digitsOnly.slice(1)}`;
 	return digitsOnly;
 }
-function resolveRecipientTarget(target, contacts, callLogs = []) {
+function normalizeLookupText(raw) {
+	return raw.toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, " ").replace(/\s+/g, " ").trim();
+}
+function getLookupTokens(raw) {
+	return normalizeLookupText(raw).split(" ").map((t) => t.trim()).filter((t) => t.length >= 2 && ![
+		"call",
+		"phone",
+		"contact",
+		"contacts",
+		"number",
+		"lagao",
+		"karo",
+		"kr",
+		"ko",
+		"se",
+		"pe",
+		"par",
+		"bhai",
+		"ji"
+	].includes(t));
+}
+function resolveRecipientTarget(target, contacts, callLogs = [], options) {
 	const cleanTarget = target.trim();
 	if (!cleanTarget) return null;
 	const lower = cleanTarget.toLowerCase();
+	const normalizedLower = normalizeLookupText(cleanTarget);
+	const queryTokens = getLookupTokens(cleanTarget);
 	const targetDigits = cleanTarget.replace(/\D/g, "");
+	const targetLast10 = targetDigits.length >= 10 ? targetDigits.slice(-10) : targetDigits;
+	const preferCallLog = Boolean(options?.preferCallLog) || /\b(call\s*log|recent\s*calls?|pichli\s*call|last\s*call|aakhri\s*call|akhiri\s*call|missed|incoming|outgoing)\b/i.test(lower);
 	if (callLogs.length > 0) {
-		if (/\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(missed)\b|\bmissed\s*call\b/i.test(lower)) {
+		const reqFilter = options?.callTypeFilter;
+		if (reqFilter === "missed" || /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(missed)\b|\bmissed\s*call\b/i.test(lower)) {
 			const missed = callLogs.find((l) => l.callType === "missed");
 			if (missed?.phone) return {
 				name: missed.contactName || missed.phone,
@@ -58616,7 +58684,7 @@ function resolveRecipientTarget(target, contacts, callLogs = []) {
 				matchedFrom: "call_log"
 			};
 		}
-		if (/\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(incoming)\b/i.test(lower)) {
+		if (reqFilter === "incoming" || /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(incoming|aay[ia])\b/i.test(lower)) {
 			const incoming = callLogs.find((l) => l.callType === "incoming");
 			if (incoming?.phone) return {
 				name: incoming.contactName || incoming.phone,
@@ -58624,7 +58692,15 @@ function resolveRecipientTarget(target, contacts, callLogs = []) {
 				matchedFrom: "call_log"
 			};
 		}
-		if (/^(last\s*call|last\s*number|recent\s*call|aakhri\s*call|akhiri\s*call|pichli\s*call|pichla\s*call|last\s*caller|recent\s*caller|redial|call\s*back)$/i.test(lower) || /\b(last|aakhri|akhiri|pichh?li|pichla)\b.*\b(call|number|caller)\b/i.test(lower)) {
+		if (reqFilter === "outgoing" || /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(outgoing|dialed|kiya)\b/i.test(lower)) {
+			const outgoing = callLogs.find((l) => l.callType === "outgoing" || l.initiatedBy === "manual" || l.initiatedBy === "jarvis");
+			if (outgoing?.phone) return {
+				name: outgoing.contactName || outgoing.phone,
+				phone: outgoing.phone,
+				matchedFrom: "call_log"
+			};
+		}
+		if (/^(last\s*call|last\s*number|recent\s*call|aakhri\s*call|akhiri\s*call|pichli\s*call|pichla\s*call|last\s*caller|recent\s*caller|redial|call\s*back|call\s*log)$/i.test(lower) || /\b(last|aakhri|akhiri|pichh?li|pichla|top|first|pehl[ei])\b.*\b(call|number|caller|call\s*log)\b/i.test(lower)) {
 			const latest = callLogs[0];
 			if (latest?.phone) return {
 				name: latest.contactName || latest.phone,
@@ -58633,30 +58709,73 @@ function resolveRecipientTarget(target, contacts, callLogs = []) {
 			};
 		}
 	}
-	const exactContact = contacts.find((c) => c.name.toLowerCase() === lower || c.relation.toLowerCase() === lower || targetDigits.length >= 6 && c.phone.replace(/\D/g, "").endsWith(targetDigits));
-	if (exactContact) return {
-		name: exactContact.name,
-		phone: exactContact.phone,
-		matchedFrom: "contact"
+	const scoreCandidate = (candidateName, candidatePhone, relation = "") => {
+		const phoneDigits = candidatePhone.replace(/\D/g, "");
+		if (targetLast10.length >= 6 && phoneDigits.endsWith(targetLast10)) return 100;
+		const rawLower = candidateName.toLowerCase().trim();
+		const normName = normalizeLookupText(candidateName);
+		const normRelation = normalizeLookupText(relation);
+		const compactName = normName.replace(/\s+/g, "");
+		const compactQuery = normalizedLower.replace(/\s+/g, "");
+		if (!normName && !normRelation) return 0;
+		if (rawLower === lower || normName && normName === normalizedLower) return 98;
+		if (compactName && compactQuery && compactName === compactQuery) return 94;
+		if (normRelation && normRelation === normalizedLower) return 90;
+		if (normName && normalizedLower && normName.startsWith(normalizedLower)) return 85;
+		if (queryTokens.length > 0 && queryTokens.every((tok) => normName.includes(tok) || normRelation.includes(tok))) return 80;
+		if (normName && normalizedLower && normName.includes(normalizedLower)) return 72;
+		if (normName.length >= 2 && normalizedLower.includes(normName)) return 64;
+		if (normRelation && normalizedLower && (normRelation.includes(normalizedLower) || normalizedLower.includes(normRelation))) return 55;
+		if (queryTokens.length > 1 && queryTokens.some((tok) => tok.length >= 3 && normName.includes(tok))) return 45;
+		return 0;
 	};
-	const exactCallLog = callLogs.find((l) => l.contactName.toLowerCase() === lower || targetDigits.length >= 6 && l.phone.replace(/\D/g, "").endsWith(targetDigits));
-	if (exactCallLog) return {
-		name: exactCallLog.contactName || exactCallLog.phone,
-		phone: exactCallLog.phone,
-		matchedFrom: "call_log"
+	const findInCallLogs = () => {
+		let bestScore = 0;
+		let best = null;
+		for (const log of callLogs) {
+			if (!log.phone) continue;
+			const s = scoreCandidate(log.contactName || "", log.phone);
+			if (s > bestScore) {
+				bestScore = s;
+				best = log;
+			}
+		}
+		if (best && bestScore >= 45) return {
+			name: best.contactName || best.phone,
+			phone: best.phone,
+			matchedFrom: "call_log"
+		};
+		return null;
 	};
-	const partialContact = contacts.find((c) => c.name.toLowerCase().includes(lower) || lower.includes(c.name.toLowerCase()) || c.relation && c.relation.toLowerCase().includes(lower));
-	if (partialContact) return {
-		name: partialContact.name,
-		phone: partialContact.phone,
-		matchedFrom: "contact"
+	const findInContacts = () => {
+		let bestScore = 0;
+		let best = null;
+		for (const c of contacts) {
+			if (!c.phone) continue;
+			const s = scoreCandidate(c.name || "", c.phone, c.relation || "");
+			if (s > bestScore) {
+				bestScore = s;
+				best = c;
+			}
+		}
+		if (best && bestScore >= 45) return {
+			name: best.name,
+			phone: best.phone,
+			matchedFrom: "contact"
+		};
+		return null;
 	};
-	const partialCallLog = callLogs.find((l) => l.contactName.toLowerCase().includes(lower) || l.contactName.length >= 2 && lower.includes(l.contactName.toLowerCase()));
-	if (partialCallLog) return {
-		name: partialCallLog.contactName || partialCallLog.phone,
-		phone: partialCallLog.phone,
-		matchedFrom: "call_log"
-	};
+	if (preferCallLog) {
+		const fromLog = findInCallLogs();
+		if (fromLog) return fromLog;
+		const fromContacts = findInContacts();
+		if (fromContacts) return fromContacts;
+	} else {
+		const fromContacts = findInContacts();
+		if (fromContacts) return fromContacts;
+		const fromLog = findInCallLogs();
+		if (fromLog) return fromLog;
+	}
 	if (targetDigits.length >= 4) return {
 		name: cleanTarget,
 		phone: sanitizeDigits(cleanTarget),
@@ -58782,7 +58901,7 @@ function triggerAppAnchor(url) {
 		if (!isDirectProtocolUrl(url)) {
 			anchor.target = "_blank";
 			anchor.rel = "noopener noreferrer";
-		}
+		} else if (typeof window !== "undefined" && window.self !== window.top) anchor.target = "_top";
 		anchor.style.display = "none";
 		document.body.appendChild(anchor);
 		anchor.click();
@@ -65318,7 +65437,7 @@ async function fetchDeviceCallLog(limit = 60) {
 		};
 	}
 }
-async function fetchDeviceContacts(limit = 300) {
+async function fetchDeviceContacts(limit = 1e3) {
 	if (!isNativeCapacitorApp()) return {
 		granted: false,
 		contacts: []
@@ -65408,6 +65527,15 @@ async function executeWhatsAppMessage(phone, message) {
 		ok: triggerAppAnchor(buildWhatsAppUrl(phoneDigits, message)),
 		mode: "whatsapp_web"
 	};
+}
+async function openPhoneAppSettings() {
+	if (!isNativeCapacitorApp()) return false;
+	try {
+		const res = await JarvisPhoneNative.openAppSettings();
+		return Boolean(res.ok);
+	} catch {
+		return false;
+	}
 }
 // src/lib/googleWorkspace.ts
 async function fetchUpcomingCalendarEvents(accessToken, maxResults = 15) {
@@ -65848,8 +65976,17 @@ function App() {
 	const activeConversationIdRef = (0, import_react.useRef)(activeConversationId);
 	const visionScansRef = (0, import_react.useRef)(visionScans);
 	const profileRef = (0, import_react.useRef)(profile);
+	const callLogsRef = (0, import_react.useRef)(callLogs);
+	const contactsRef = (0, import_react.useRef)(contacts);
+	const askedCallsPermOnTabRef = (0, import_react.useRef)(false);
 	const isGeneratingRef = (0, import_react.useRef)(isGenerating);
 	const voiceHudStateRef = (0, import_react.useRef)(voiceHudState);
+	(0, import_react.useEffect)(() => {
+		callLogsRef.current = callLogs;
+	}, [callLogs]);
+	(0, import_react.useEffect)(() => {
+		contactsRef.current = contacts;
+	}, [contacts]);
 	(0, import_react.useEffect)(() => {
 		smartDevicesRef.current = smartDevices;
 	}, [smartDevices]);
@@ -66382,19 +66519,73 @@ function App() {
 		executeDirectPhoneCall(clean);
 	};
 	const mergeDeviceCallLogEntries = (deviceEntries) => {
-		if (!deviceEntries.length) return;
-		setCallLogs((prev) => {
-			const jarvisAndManual = prev.filter((item) => item.source !== "device_call_log");
-			const seenDeviceKeys = /* @__PURE__ */ new Set();
-			const merged = [...deviceEntries];
-			for (const dev of deviceEntries) seenDeviceKeys.add(`${sanitizeTel$1(dev.phone)}_${Math.floor(dev.timestamp / 15e3)}`);
-			for (const local of jarvisAndManual) {
-				const key = `${sanitizeTel$1(local.phone)}_${Math.floor(local.timestamp / 15e3)}`;
-				if (!seenDeviceKeys.has(key)) merged.push(local);
+		if (!deviceEntries.length) return callLogsRef.current;
+		const currentContacts = contactsRef.current;
+		const contactByTel = /* @__PURE__ */ new Map();
+		const contactByLast10 = /* @__PURE__ */ new Map();
+		for (const c of currentContacts) {
+			const tel = sanitizeTel$1(c.phone);
+			if (tel && c.name) {
+				contactByTel.set(tel, c.name);
+				const digits = tel.replace(/\D/g, "");
+				if (digits.length >= 10) contactByLast10.set(digits.slice(-10), c.name);
 			}
-			merged.sort((a, b) => b.timestamp - a.timestamp);
-			return merged.slice(0, 80);
+		}
+		const enrichedEntries = deviceEntries.map((dev) => {
+			const cleanName = (dev.contactName || "").trim();
+			const tel = sanitizeTel$1(dev.phone);
+			const digits = tel.replace(/\D/g, "");
+			if (!cleanName || sanitizeTel$1(cleanName) === tel || cleanName.replace(/\D/g, "") === digits) {
+				const matchedName = contactByTel.get(tel) || (digits.length >= 10 ? contactByLast10.get(digits.slice(-10)) : void 0);
+				if (matchedName) return {
+					...dev,
+					contactName: matchedName
+				};
+			}
+			return dev;
 		});
+		const jarvisAndManual = callLogsRef.current.filter((item) => item.source !== "device_call_log");
+		const seenDeviceKeys = /* @__PURE__ */ new Set();
+		const merged = [...enrichedEntries];
+		for (const dev of enrichedEntries) seenDeviceKeys.add(`${sanitizeTel$1(dev.phone)}_${Math.floor(dev.timestamp / 15e3)}`);
+		for (const local of jarvisAndManual) {
+			const key = `${sanitizeTel$1(local.phone)}_${Math.floor(local.timestamp / 15e3)}`;
+			if (!seenDeviceKeys.has(key)) merged.push(local);
+		}
+		merged.sort((a, b) => b.timestamp - a.timestamp);
+		const nextMerged = merged.slice(0, 80);
+		callLogsRef.current = nextMerged;
+		setCallLogs(nextMerged);
+		return nextMerged;
+	};
+	const refreshLivePhoneDataIfNative = async (requestPermsIfMissing = false) => {
+		if (!isNativePhoneBridgeSupported()) return {
+			callLogs: callLogsRef.current,
+			contacts: contactsRef.current
+		};
+		try {
+			const currentStatus = await getPhoneBridgeStatus();
+			const status = requestPermsIfMissing && (!currentStatus.readCallLog || !currentStatus.readContacts || !currentStatus.callPhone) ? await requestPhoneBridgePermissions() : currentStatus;
+			setPhoneBridgeStatus(status);
+			const [logRes, contactsRes] = await Promise.all([status.readCallLog ? fetchDeviceCallLog(60) : Promise.resolve({
+				granted: false,
+				entries: []
+			}), status.readContacts ? fetchDeviceContacts(1e3) : Promise.resolve({
+				granted: false,
+				contacts: []
+			})]);
+			if (contactsRes.granted && contactsRes.contacts.length > 0) handleImportContactsBulk(contactsRes.contacts.map((c) => ({
+				name: c.name,
+				phone: c.phone,
+				relation: c.relation || "Phone",
+				source: "device"
+			})));
+			if (logRes.granted && logRes.entries.length > 0) mergeDeviceCallLogEntries(logRes.entries);
+		} catch {}
+		return {
+			callLogs: callLogsRef.current,
+			contacts: contactsRef.current
+		};
 	};
 	const handleSyncDeviceCallLogAndContacts = async (requestPerms = true) => {
 		if (!isNativePhoneBridgeSupported()) {
@@ -66411,11 +66602,10 @@ function App() {
 			const [logRes, contactsRes] = await Promise.all([status.readCallLog ? fetchDeviceCallLog(60) : Promise.resolve({
 				granted: false,
 				entries: []
-			}), status.readContacts ? fetchDeviceContacts(300) : Promise.resolve({
+			}), status.readContacts ? fetchDeviceContacts(1e3) : Promise.resolve({
 				granted: false,
 				contacts: []
 			})]);
-			if (logRes.granted && logRes.entries.length > 0) mergeDeviceCallLogEntries(logRes.entries);
 			let newContacts = 0;
 			if (contactsRes.granted && contactsRes.contacts.length > 0) newContacts = handleImportContactsBulk(contactsRes.contacts.map((c) => ({
 				name: c.name,
@@ -66423,6 +66613,7 @@ function App() {
 				relation: c.relation || "Phone",
 				source: "device"
 			})));
+			if (logRes.granted && logRes.entries.length > 0) mergeDeviceCallLogEntries(logRes.entries);
 			if (!status.readCallLog && !status.readContacts) setContactSyncStatus({
 				type: "error",
 				message: "Phone Call Log aur Contacts permission allow karein taaki recent calls se direct call aur message lag sake."
@@ -66448,10 +66639,24 @@ function App() {
 			setPhoneBridgeStatus(status);
 			if (status.readCallLog || status.readContacts) handleSyncDeviceCallLogAndContacts(false);
 		});
+		const handleResumeSync = () => {
+			if (document.visibilityState === "hidden") return;
+			refreshLivePhoneDataIfNative(false);
+		};
+		window.addEventListener("focus", handleResumeSync);
+		document.addEventListener("visibilitychange", handleResumeSync);
 		return () => {
 			cancelled = true;
+			window.removeEventListener("focus", handleResumeSync);
+			document.removeEventListener("visibilitychange", handleResumeSync);
 		};
 	}, []);
+	(0, import_react.useEffect)(() => {
+		if (activeView !== "calls" || !isNativePhoneBridgeSupported()) return;
+		const shouldPrompt = !askedCallsPermOnTabRef.current && !phoneBridgeStatus.readCallLog;
+		if (shouldPrompt) askedCallsPermOnTabRef.current = true;
+		handleSyncDeviceCallLogAndContacts(shouldPrompt);
+	}, [activeView]);
 	const handleSendCommunicationMessage = async (contactName, phone, message, channel) => {
 		const cleanPhone = sanitizeTel$1(phone);
 		if (!cleanPhone && channel !== "whatsapp") return "Valid phone number required for SMS.";
@@ -66515,27 +66720,38 @@ function App() {
 		}, ...prev]);
 	};
 	const handleImportContactsBulk = (items) => {
+		const prev = contactsRef.current;
+		const seenPhones = /* @__PURE__ */ new Set();
+		for (const c of prev) {
+			const tel = sanitizeTel$1(c.phone);
+			if (tel) seenPhones.add(tel);
+			const digits = tel.replace(/\D/g, "");
+			if (digits.length >= 10) seenPhones.add(digits.slice(-10));
+		}
+		const next = [...prev];
+		const now = Date.now();
 		let addedCount = 0;
-		setContacts((prev) => {
-			const seenPhones = new Set(prev.map((c) => sanitizeTel$1(c.phone)));
-			const next = [...prev];
-			const now = Date.now();
-			for (const item of items) {
-				const cleanPhone = sanitizeTel$1(item.phone);
-				if (!cleanPhone || seenPhones.has(cleanPhone)) continue;
-				seenPhones.add(cleanPhone);
-				addedCount += 1;
-				next.push({
-					id: crypto.randomUUID(),
-					name: item.name,
-					phone: item.phone,
-					relation: item.relation,
-					source: item.source,
-					createdAt: now
-				});
-			}
-			return next;
-		});
+		for (const item of items) {
+			const cleanPhone = sanitizeTel$1(item.phone);
+			const digits = cleanPhone.replace(/\D/g, "");
+			const last10 = digits.length >= 10 ? digits.slice(-10) : "";
+			if (!cleanPhone || seenPhones.has(cleanPhone) || last10 && seenPhones.has(last10)) continue;
+			seenPhones.add(cleanPhone);
+			if (last10) seenPhones.add(last10);
+			addedCount += 1;
+			next.push({
+				id: crypto.randomUUID(),
+				name: item.name,
+				phone: item.phone,
+				relation: item.relation,
+				source: item.source,
+				createdAt: now
+			});
+		}
+		if (addedCount > 0) {
+			contactsRef.current = next;
+			setContacts(next);
+		}
 		setContactSyncStatus({
 			type: "success",
 			message: addedCount > 0 ? `Imported ${addedCount} new contact${addedCount === 1 ? "" : "s"} into Jarvis.` : `All ${items.length} contacts are already synced.`
@@ -67198,15 +67414,41 @@ function App() {
 		}
 		if (name === "place_call") {
 			const rawTarget = String(args.target || "").trim();
-			const matched = rawTarget ? resolveRecipientTarget(rawTarget, contacts, callLogs) : null;
-			const phoneToDial = matched?.phone || "";
-			const displayName = matched?.name || rawTarget;
+			const preferCallLog = Boolean(args.preferCallLog);
+			const rawFilter = String(args.callTypeFilter || "any").toLowerCase();
+			const callTypeFilter = rawFilter === "missed" || rawFilter === "incoming" || rawFilter === "outgoing" ? rawFilter : "any";
+			const cachedMatch = rawTarget ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current, {
+				preferCallLog,
+				callTypeFilter
+			}) : null;
+			if (isNativePhoneBridgeSupported() && rawTarget && (preferCallLog || callTypeFilter !== "any" || !cachedMatch?.phone)) {
+				if (cachedMatch?.phone) args.resolvedPhone = sanitizeTel$1(cachedMatch.phone);
+				refreshLivePhoneDataIfNative(true).then((freshData) => {
+					const freshMatch = resolveRecipientTarget(rawTarget, freshData.contacts, freshData.callLogs, {
+						preferCallLog,
+						callTypeFilter
+					});
+					const finalMatch = freshMatch?.phone ? freshMatch : cachedMatch;
+					if (finalMatch?.phone) handlePlaceCall(finalMatch.name, finalMatch.phone, "jarvis");
+					else {
+						setActiveView("calls");
+						setContactSyncStatus({
+							type: "error",
+							message: `Contacts aur Call Log me "${rawTarget}" nahi mila — Calls tab me Contact/Call Log sync check karein.`
+						});
+					}
+				});
+				return cachedMatch?.phone ? `Syncing live Phone & Call Log · calling "${cachedMatch.name}" (${cachedMatch.phone})` : `Checking live Phone Contacts & Call Log for "${rawTarget}"...`;
+			}
+			const phoneToDial = cachedMatch?.phone || "";
+			const displayName = cachedMatch?.name || rawTarget;
 			if (phoneToDial) {
 				args.resolvedPhone = sanitizeTel$1(phoneToDial);
 				handlePlaceCall(displayName, phoneToDial, "jarvis");
-				return `Calling · "${displayName}" (${phoneToDial})${matched?.matchedFrom === "call_log" ? " from Call Log" : ""}`;
+				return `Calling · "${displayName}" (${phoneToDial})${cachedMatch?.matchedFrom === "call_log" ? " from Call Log" : cachedMatch?.matchedFrom === "contact" ? " from Contacts" : ""}`;
 			}
-			return `Contact or call log entry "${rawTarget}" not found — sync Call Log or add in Calls`;
+			setActiveView("calls");
+			return `Contact or call log entry "${rawTarget}" not found — opened Calls tab`;
 		}
 		if (name === "schedule_calendar_event") {
 			const summary = String(args.summary || "New Event");
@@ -67375,7 +67617,7 @@ function App() {
 			if (waApp && !waApp.enabled) return "WhatsApp is paused in Apps — enable it to send messages.";
 			const rawTarget = String(args.target || "").trim();
 			const message = String(args.message || "").trim();
-			const matched = rawTarget && rawTarget !== "picker" ? resolveRecipientTarget(rawTarget, contacts, callLogs) : null;
+			const matched = rawTarget && rawTarget !== "picker" ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current) : null;
 			const phoneDigits = matched?.phone ? normalizePhoneForWhatsApp(matched.phone) : "";
 			const url = buildWhatsAppUrl(phoneDigits, message);
 			const nativeUrl = phoneDigits ? `whatsapp://send?phone=${phoneDigits}${message ? `&text=${encodeURIComponent(message)}` : ""}` : message ? `whatsapp://send?text=${encodeURIComponent(message)}` : "whatsapp://";
@@ -67404,8 +67646,17 @@ function App() {
 			if (smsApp && !smsApp.enabled) return "Messages (SMS) is paused in Apps — enable it first.";
 			const rawTarget = String(args.target || "").trim();
 			const message = String(args.message || "").trim();
-			const matched = rawTarget ? resolveRecipientTarget(rawTarget, contacts, callLogs) : null;
-			if (!matched?.phone) return `Contact or call log entry "${rawTarget}" not found — sync Call Log, add number in Calls, or provide digits.`;
+			const matched = rawTarget ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current) : null;
+			if (!matched?.phone) {
+				if (isNativePhoneBridgeSupported() && rawTarget) {
+					refreshLivePhoneDataIfNative(true).then((freshData) => {
+						const freshMatch = resolveRecipientTarget(rawTarget, freshData.contacts, freshData.callLogs);
+						if (freshMatch?.phone) executeDirectSms(freshMatch.phone, message, true);
+					});
+					return `Checking live Contacts & Call Log to send SMS to "${rawTarget}"...`;
+				}
+				return `Contact or call log entry "${rawTarget}" not found — sync Call Log, add number in Calls, or provide digits.`;
+			}
 			const url = buildSmsUrl(matched.phone, message);
 			args.launchUrl = url;
 			args.isDirectProtocol = true;
@@ -67428,8 +67679,17 @@ function App() {
 		if (name === "send_dual_message") {
 			const rawTarget = String(args.target || "").trim();
 			const message = String(args.message || "").trim();
-			const matched = rawTarget ? resolveRecipientTarget(rawTarget, contacts, callLogs) : null;
-			if (!matched?.phone) return `Contact or call log entry "${rawTarget}" not found — sync Call Log or add number in Calls.`;
+			const matched = rawTarget ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current) : null;
+			if (!matched?.phone) {
+				if (isNativePhoneBridgeSupported() && rawTarget) {
+					refreshLivePhoneDataIfNative(true).then((freshData) => {
+						const freshMatch = resolveRecipientTarget(rawTarget, freshData.contacts, freshData.callLogs);
+						if (freshMatch?.phone) handleSendCommunicationMessage(freshMatch.name, freshMatch.phone, message, "both");
+					});
+					return `Checking live Contacts & Call Log to send WhatsApp + SMS to "${rawTarget}"...`;
+				}
+				return `Contact or call log entry "${rawTarget}" not found — sync Call Log or add number in Calls.`;
+			}
 			handleSendCommunicationMessage(matched.name, matched.phone, message, "both");
 			return `WhatsApp + SMS dispatched · ${matched.name} (${matched.phone})`;
 		}
@@ -68725,6 +68985,7 @@ function App() {
 			const asksLocation = /\b(where am i|kahan|kaha|location|address|coordinates|gps|pincode|pin code|nearby|paas me|aas paas|nearest)\b/i.test(text);
 			const geoPolicy = systemPermissionsRef.current.find((p) => p.id === "geolocation");
 			if (asksLocation && geoPolicy?.accessLevel === "allow") await Promise.race([refreshCurrentLocation({ silent: true }), new Promise((resolve) => window.setTimeout(() => resolve(null), 4500))]);
+			if (/\b(call|call\s*log|contact|contacts|dial|phone|missed|incoming|outgoing|redial|ring|lagao|laga\s*do|mila|whatsapp|sms|message|bhejo|number|pichli|aakhri|akhiri)\b/i.test(text) && isNativePhoneBridgeSupported()) await Promise.race([refreshLivePhoneDataIfNative(false), new Promise((resolve) => window.setTimeout(() => resolve(null), 1500))]);
 			const response = await apiFetch("/api/chat", {
 				method: "POST",
 				headers: { "Content-Type": "application/json" },
@@ -68735,7 +68996,7 @@ function App() {
 					memories,
 					tasks,
 					notes,
-					contacts,
+					contacts: contactsRef.current,
 					connectedApps,
 					smartDevices,
 					smartRoutines,
@@ -68748,7 +69009,7 @@ function App() {
 					googleWorkspace,
 					currentLocation: currentLocationRef.current || void 0,
 					clientTimeContext: getClientTimeContext(),
-					recentCallLogs: callLogs.slice(0, 20),
+					recentCallLogs: callLogsRef.current.slice(0, 25),
 					screenContext: {
 						activeView,
 						isScreenSharing: screenShare.isSharing,
@@ -69226,6 +69487,7 @@ function App() {
 						onSyncGoogleContacts: handleSyncGoogleContacts,
 						onDisconnectGoogle: handleDisconnectGoogle,
 						onSyncDeviceCallLogAndContacts: () => void handleSyncDeviceCallLogAndContacts(true),
+						onOpenPhoneAppSettings: () => void openPhoneAppSettings(),
 						onImportContactsBulk: handleImportContactsBulk,
 						onReportContactError: (message) => setContactSyncStatus({
 							type: "error",

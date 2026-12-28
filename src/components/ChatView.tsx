@@ -226,6 +226,7 @@ export function ChatView({
   const [speakingMessageId, setSpeakingMessageId] = useState<string | null>(null);
   const [loadingTtsId, setLoadingTtsId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const ttsAbortRef = useRef<AbortController | null>(null);
   const autoSpokenIdsRef = useRef<Set<string>>(new Set());
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
@@ -470,12 +471,25 @@ export function ChatView({
   };
 
   const handleSpeak = async (msg: ChatMessage) => {
+    if (loadingTtsId === msg.id) {
+      ttsAbortRef.current?.abort();
+      ttsAbortRef.current = null;
+      setLoadingTtsId(null);
+      return;
+    }
+
     if (speakingMessageId === msg.id) {
       audioRef.current?.pause();
       audioRef.current = null;
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      }
       setSpeakingMessageId(null);
       return;
     }
+
+    ttsAbortRef.current?.abort();
+    ttsAbortRef.current = null;
 
     if (audioRef.current) {
       audioRef.current.pause();
@@ -483,12 +497,21 @@ export function ChatView({
       setSpeakingMessageId(null);
     }
 
+    const controller = new AbortController();
+    ttsAbortRef.current = controller;
+    let timedOut = false;
+    const timeoutId = window.setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 14000);
+
     setLoadingTtsId(msg.id);
     setVoiceError(null);
     try {
       const resp = await apiFetch('/api/tts', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           text: msg.content,
           voiceName: profile.voiceName || 'Charon',
@@ -512,11 +535,39 @@ export function ChatView({
       };
       await audio.play();
     } catch (err) {
+      if ((err as Error)?.name === 'AbortError' && !timedOut) {
+        return;
+      }
+      if (
+        typeof window !== 'undefined' &&
+        'speechSynthesis' in window &&
+        msg.content.trim()
+      ) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(msg.content.slice(0, 1200));
+          utter.onend = () => setSpeakingMessageId(null);
+          utter.onerror = () => setSpeakingMessageId(null);
+          setSpeakingMessageId(msg.id);
+          window.speechSynthesis.speak(utter);
+          return;
+        } catch {
+          // Fall through to error message
+        }
+      }
       setVoiceError(
-        err instanceof Error ? err.message : 'Speech playback failed.'
+        timedOut
+          ? 'Audio loading took too long. Please tap Listen again.'
+          : err instanceof Error
+            ? err.message
+            : 'Speech playback failed.'
       );
     } finally {
-      setLoadingTtsId(null);
+      window.clearTimeout(timeoutId);
+      if (ttsAbortRef.current === controller) {
+        ttsAbortRef.current = null;
+      }
+      setLoadingTtsId((current) => (current === msg.id ? null : current));
     }
   };
 
@@ -882,6 +933,7 @@ export function ChatView({
                                 act.args.resolvedPhone && (
                                   <a
                                     href={`tel:${act.args.resolvedPhone}`}
+                                    target={typeof window !== 'undefined' && window.self !== window.top ? '_top' : undefined}
                                     className="ml-auto inline-flex items-center gap-1 text-sky-600 dark:text-sky-400 hover:underline font-medium shrink-0"
                                   >
                                     <span>Dial Now</span>

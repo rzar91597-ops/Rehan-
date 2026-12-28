@@ -11,6 +11,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { isNativeCapacitorApp } from '../lib/apiBase';
 import type { CallLogItem } from '../types/assistant';
 
 interface CallScreenOverlayProps {
@@ -209,14 +210,25 @@ export function CallScreenOverlay({
 
         {/* Bottom Primary Actions */}
         <div className="px-6 pb-6 flex items-center gap-3">
-          <a
-            href={`tel:${cleanPhone}`}
-            onClick={() => onRedial(cleanPhone)}
-            className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium transition-colors whitespace-nowrap"
-          >
-            <Phone className="w-4 h-4" />
-            <span>Call on Phone</span>
-          </a>
+          {isNativeCapacitorApp() ? (
+            <button
+              type="button"
+              onClick={() => onRedial(cleanPhone)}
+              className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium transition-colors whitespace-nowrap"
+            >
+              <Phone className="w-4 h-4" />
+              <span>Call on Phone</span>
+            </button>
+          ) : (
+            <a
+              href={`tel:${cleanPhone}`}
+              target={typeof window !== 'undefined' && window.self !== window.top ? '_top' : undefined}
+              className="flex-1 inline-flex items-center justify-center gap-2 py-3 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-sm font-medium transition-colors whitespace-nowrap"
+            >
+              <Phone className="w-4 h-4" />
+              <span>Call on Phone</span>
+            </a>
+          )}
 
           <button
             type="button"

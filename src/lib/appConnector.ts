@@ -250,18 +250,66 @@ export function resolveContactByTarget(
   return resolveRecipientTarget(target, contacts, []);
 }
 
+function normalizeLookupText(raw: string): string {
+  return raw
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getLookupTokens(raw: string): string[] {
+  return normalizeLookupText(raw)
+    .split(' ')
+    .map((t) => t.trim())
+    .filter(
+      (t) =>
+        t.length >= 2 &&
+        ![
+          'call',
+          'phone',
+          'contact',
+          'contacts',
+          'number',
+          'lagao',
+          'karo',
+          'kr',
+          'ko',
+          'se',
+          'pe',
+          'par',
+          'bhai',
+          'ji',
+        ].includes(t)
+    );
+}
+
 export function resolveRecipientTarget(
   target: string,
   contacts: ContactItem[],
-  callLogs: CallLogItem[] = []
+  callLogs: CallLogItem[] = [],
+  options?: {
+    preferCallLog?: boolean;
+    callTypeFilter?: 'any' | 'missed' | 'incoming' | 'outgoing';
+  }
 ): { name: string; phone: string; matchedFrom?: 'contact' | 'call_log' | 'number' } | null {
   const cleanTarget = target.trim();
   if (!cleanTarget) return null;
   const lower = cleanTarget.toLowerCase();
+  const normalizedLower = normalizeLookupText(cleanTarget);
+  const queryTokens = getLookupTokens(cleanTarget);
   const targetDigits = cleanTarget.replace(/\D/g, '');
+  const targetLast10 = targetDigits.length >= 10 ? targetDigits.slice(-10) : targetDigits;
+  const preferCallLog =
+    Boolean(options?.preferCallLog) ||
+    /\b(call\s*log|recent\s*calls?|pichli\s*call|last\s*call|aakhri\s*call|akhiri\s*call|missed|incoming|outgoing)\b/i.test(
+      lower
+    );
 
   if (callLogs.length > 0) {
+    const reqFilter = options?.callTypeFilter;
     if (
+      reqFilter === 'missed' ||
       /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(missed)\b|\bmissed\s*call\b/i.test(
         lower
       )
@@ -276,7 +324,8 @@ export function resolveRecipientTarget(
       }
     }
     if (
-      /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(incoming)\b/i.test(
+      reqFilter === 'incoming' ||
+      /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(incoming|aay[ia])\b/i.test(
         lower
       )
     ) {
@@ -290,10 +339,32 @@ export function resolveRecipientTarget(
       }
     }
     if (
-      /^(last\s*call|last\s*number|recent\s*call|aakhri\s*call|akhiri\s*call|pichli\s*call|pichla\s*call|last\s*caller|recent\s*caller|redial|call\s*back)$/i.test(
+      reqFilter === 'outgoing' ||
+      /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(outgoing|dialed|kiya)\b/i.test(
+        lower
+      )
+    ) {
+      const outgoing = callLogs.find(
+        (l) =>
+          l.callType === 'outgoing' ||
+          l.initiatedBy === 'manual' ||
+          l.initiatedBy === 'jarvis'
+      );
+      if (outgoing?.phone) {
+        return {
+          name: outgoing.contactName || outgoing.phone,
+          phone: outgoing.phone,
+          matchedFrom: 'call_log',
+        };
+      }
+    }
+    if (
+      /^(last\s*call|last\s*number|recent\s*call|aakhri\s*call|akhiri\s*call|pichli\s*call|pichla\s*call|last\s*caller|recent\s*caller|redial|call\s*back|call\s*log)$/i.test(
         lower
       ) ||
-      /\b(last|aakhri|akhiri|pichh?li|pichla)\b.*\b(call|number|caller)\b/i.test(lower)
+      /\b(last|aakhri|akhiri|pichh?li|pichla|top|first|pehl[ei])\b.*\b(call|number|caller|call\s*log)\b/i.test(
+        lower
+      )
     ) {
       const latest = callLogs[0];
       if (latest?.phone) {
@@ -306,60 +377,108 @@ export function resolveRecipientTarget(
     }
   }
 
-  const exactContact = contacts.find(
-    (c) =>
-      c.name.toLowerCase() === lower ||
-      c.relation.toLowerCase() === lower ||
-      (targetDigits.length >= 6 &&
-        c.phone.replace(/\D/g, '').endsWith(targetDigits))
-  );
-  if (exactContact) {
-    return {
-      name: exactContact.name,
-      phone: exactContact.phone,
-      matchedFrom: 'contact',
-    };
-  }
+  const scoreCandidate = (candidateName: string, candidatePhone: string, relation = ''): number => {
+    const phoneDigits = candidatePhone.replace(/\D/g, '');
+    if (targetLast10.length >= 6 && phoneDigits.endsWith(targetLast10)) {
+      return 100;
+    }
+    const rawLower = candidateName.toLowerCase().trim();
+    const normName = normalizeLookupText(candidateName);
+    const normRelation = normalizeLookupText(relation);
+    const compactName = normName.replace(/\s+/g, '');
+    const compactQuery = normalizedLower.replace(/\s+/g, '');
 
-  const exactCallLog = callLogs.find(
-    (l) =>
-      l.contactName.toLowerCase() === lower ||
-      (targetDigits.length >= 6 &&
-        l.phone.replace(/\D/g, '').endsWith(targetDigits))
-  );
-  if (exactCallLog) {
-    return {
-      name: exactCallLog.contactName || exactCallLog.phone,
-      phone: exactCallLog.phone,
-      matchedFrom: 'call_log',
-    };
-  }
+    if (!normName && !normRelation) return 0;
+    if (rawLower === lower || (normName && normName === normalizedLower)) return 98;
+    if (compactName && compactQuery && compactName === compactQuery) return 94;
+    if (normRelation && normRelation === normalizedLower) return 90;
+    if (normName && normalizedLower && normName.startsWith(normalizedLower)) return 85;
+    if (
+      queryTokens.length > 0 &&
+      queryTokens.every(
+        (tok) => normName.includes(tok) || normRelation.includes(tok)
+      )
+    ) {
+      return 80;
+    }
+    if (normName && normalizedLower && normName.includes(normalizedLower)) return 72;
+    if (normName.length >= 2 && normalizedLower.includes(normName)) return 64;
+    if (
+      normRelation &&
+      normalizedLower &&
+      (normRelation.includes(normalizedLower) || normalizedLower.includes(normRelation))
+    ) {
+      return 55;
+    }
+    if (
+      queryTokens.length > 1 &&
+      queryTokens.some((tok) => tok.length >= 3 && normName.includes(tok))
+    ) {
+      return 45;
+    }
+    return 0;
+  };
 
-  const partialContact = contacts.find(
-    (c) =>
-      c.name.toLowerCase().includes(lower) ||
-      lower.includes(c.name.toLowerCase()) ||
-      (c.relation && c.relation.toLowerCase().includes(lower))
-  );
-  if (partialContact) {
-    return {
-      name: partialContact.name,
-      phone: partialContact.phone,
-      matchedFrom: 'contact',
-    };
-  }
+  const findInCallLogs = (): {
+    name: string;
+    phone: string;
+    matchedFrom: 'call_log';
+  } | null => {
+    let bestScore = 0;
+    let best: CallLogItem | null = null;
+    for (const log of callLogs) {
+      if (!log.phone) continue;
+      const s = scoreCandidate(log.contactName || '', log.phone);
+      if (s > bestScore) {
+        bestScore = s;
+        best = log;
+      }
+    }
+    if (best && bestScore >= 45) {
+      return {
+        name: best.contactName || best.phone,
+        phone: best.phone,
+        matchedFrom: 'call_log',
+      };
+    }
+    return null;
+  };
 
-  const partialCallLog = callLogs.find(
-    (l) =>
-      l.contactName.toLowerCase().includes(lower) ||
-      (l.contactName.length >= 2 && lower.includes(l.contactName.toLowerCase()))
-  );
-  if (partialCallLog) {
-    return {
-      name: partialCallLog.contactName || partialCallLog.phone,
-      phone: partialCallLog.phone,
-      matchedFrom: 'call_log',
-    };
+  const findInContacts = (): {
+    name: string;
+    phone: string;
+    matchedFrom: 'contact';
+  } | null => {
+    let bestScore = 0;
+    let best: ContactItem | null = null;
+    for (const c of contacts) {
+      if (!c.phone) continue;
+      const s = scoreCandidate(c.name || '', c.phone, c.relation || '');
+      if (s > bestScore) {
+        bestScore = s;
+        best = c;
+      }
+    }
+    if (best && bestScore >= 45) {
+      return {
+        name: best.name,
+        phone: best.phone,
+        matchedFrom: 'contact',
+      };
+    }
+    return null;
+  };
+
+  if (preferCallLog) {
+    const fromLog = findInCallLogs();
+    if (fromLog) return fromLog;
+    const fromContacts = findInContacts();
+    if (fromContacts) return fromContacts;
+  } else {
+    const fromContacts = findInContacts();
+    if (fromContacts) return fromContacts;
+    const fromLog = findInCallLogs();
+    if (fromLog) return fromLog;
   }
 
   if (targetDigits.length >= 4) {
@@ -543,6 +662,8 @@ export function triggerAppAnchor(url: string): boolean {
     if (!isDirectProtocolUrl(url)) {
       anchor.target = '_blank';
       anchor.rel = 'noopener noreferrer';
+    } else if (typeof window !== 'undefined' && window.self !== window.top) {
+      anchor.target = '_top';
     }
     anchor.style.display = 'none';
     document.body.appendChild(anchor);

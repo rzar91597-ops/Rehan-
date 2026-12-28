@@ -43,6 +43,7 @@ interface CallsViewProps {
   onSyncGoogleContacts: () => void;
   onDisconnectGoogle: () => void;
   onSyncDeviceCallLogAndContacts?: () => void;
+  onOpenPhoneAppSettings?: () => void;
   onImportContactsBulk: (items: ImportedContactInput[]) => number;
   onReportContactError: (message: string) => void;
   onAddContact: (name: string, phone: string, relation: string) => void;
@@ -104,6 +105,7 @@ export function CallsView({
   onSyncGoogleContacts,
   onDisconnectGoogle,
   onSyncDeviceCallLogAndContacts,
+  onOpenPhoneAppSettings,
   onImportContactsBulk,
   onReportContactError,
   onAddContact,
@@ -278,8 +280,8 @@ export function CallsView({
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6 bg-transparent">
       <div className="max-w-5xl mx-auto space-y-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Left: Quick Keypad Dialer + Quick Message */}
-          <section className="lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#09101B]/90 border border-zinc-200 dark:border-sky-500/25 hud-corners backdrop-blur-md space-y-4 h-fit">
+          {/* Dialer Keypad (second on mobile, left on desktop) */}
+          <section className="order-2 lg:order-1 lg:col-span-5 p-5 rounded-xl bg-white dark:bg-[#09101B]/90 border border-zinc-200 dark:border-sky-500/25 hud-corners backdrop-blur-md space-y-4 h-fit">
             <div>
               <h2 className="font-display text-base font-semibold text-zinc-900 dark:text-zinc-100">
                 Phone Dialer & Messaging
@@ -397,8 +399,8 @@ export function CallsView({
             )}
           </section>
 
-          {/* Right: Direct Phone Call Log, Quick Composer, Contacts */}
-          <section className="lg:col-span-7 space-y-6">
+          {/* Direct Phone Call Log, Quick Composer, Contacts (first on mobile, right on desktop) */}
+          <section className="order-1 lg:order-2 lg:col-span-7 space-y-6">
             {/* Inline Message Composer Modal/Banner (WhatsApp + SMS + Both) */}
             {composerTarget && (
               <div className="p-4 rounded-xl bg-white dark:bg-[#09101B]/95 border border-sky-500/40 hud-corners space-y-3 shadow-lg">
@@ -543,6 +545,18 @@ export function CallsView({
                     />
                     Direct SMS: {phoneBridgeStatus.sendSms ? 'Ready' : 'Composer'}
                   </span>
+                  {onOpenPhoneAppSettings &&
+                    (!phoneBridgeStatus.readCallLog ||
+                      !phoneBridgeStatus.callPhone ||
+                      !phoneBridgeStatus.sendSms) && (
+                      <button
+                        type="button"
+                        onClick={onOpenPhoneAppSettings}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-600 dark:text-amber-400 font-medium transition-colors"
+                      >
+                        <span>App Permissions</span>
+                      </button>
+                    )}
                 </div>
               )}
 

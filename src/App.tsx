@@ -59,6 +59,7 @@ import {
   fetchDeviceContacts,
   getPhoneBridgeStatus,
   isNativePhoneBridgeSupported,
+  openPhoneAppSettings,
   requestPhoneBridgePermissions,
   type PhoneBridgeStatus,
 } from './lib/phoneBridge';
@@ -425,8 +426,19 @@ export default function App() {
   const activeConversationIdRef = useRef(activeConversationId);
   const visionScansRef = useRef(visionScans);
   const profileRef = useRef(profile);
+  const callLogsRef = useRef(callLogs);
+  const contactsRef = useRef(contacts);
+  const askedCallsPermOnTabRef = useRef(false);
   const isGeneratingRef = useRef(isGenerating);
   const voiceHudStateRef = useRef(voiceHudState);
+
+  useEffect(() => {
+    callLogsRef.current = callLogs;
+  }, [callLogs]);
+
+  useEffect(() => {
+    contactsRef.current = contacts;
+  }, [contacts]);
 
   useEffect(() => {
     smartDevicesRef.current = smartDevices;
@@ -1185,24 +1197,115 @@ export default function App() {
     void executeDirectPhoneCall(clean);
   };
 
-  const mergeDeviceCallLogEntries = (deviceEntries: CallLogItem[]) => {
-    if (!deviceEntries.length) return;
-    setCallLogs((prev) => {
-      const jarvisAndManual = prev.filter((item) => item.source !== 'device_call_log');
-      const seenDeviceKeys = new Set<string>();
-      const merged = [...deviceEntries];
-      for (const dev of deviceEntries) {
-        seenDeviceKeys.add(`${sanitizeTel(dev.phone)}_${Math.floor(dev.timestamp / 15000)}`);
-      }
-      for (const local of jarvisAndManual) {
-        const key = `${sanitizeTel(local.phone)}_${Math.floor(local.timestamp / 15000)}`;
-        if (!seenDeviceKeys.has(key)) {
-          merged.push(local);
+  const mergeDeviceCallLogEntries = (deviceEntries: CallLogItem[]): CallLogItem[] => {
+    if (!deviceEntries.length) return callLogsRef.current;
+
+    const currentContacts = contactsRef.current;
+    const contactByTel = new Map<string, string>();
+    const contactByLast10 = new Map<string, string>();
+    for (const c of currentContacts) {
+      const tel = sanitizeTel(c.phone);
+      if (tel && c.name) {
+        contactByTel.set(tel, c.name);
+        const digits = tel.replace(/\D/g, '');
+        if (digits.length >= 10) {
+          contactByLast10.set(digits.slice(-10), c.name);
         }
       }
-      merged.sort((a, b) => b.timestamp - a.timestamp);
-      return merged.slice(0, 80);
+    }
+
+    const enrichedEntries = deviceEntries.map((dev) => {
+      const cleanName = (dev.contactName || '').trim();
+      const tel = sanitizeTel(dev.phone);
+      const digits = tel.replace(/\D/g, '');
+      const nameLooksLikeNumber =
+        !cleanName ||
+        sanitizeTel(cleanName) === tel ||
+        cleanName.replace(/\D/g, '') === digits;
+      if (nameLooksLikeNumber) {
+        const matchedName =
+          contactByTel.get(tel) ||
+          (digits.length >= 10 ? contactByLast10.get(digits.slice(-10)) : undefined);
+        if (matchedName) {
+          return { ...dev, contactName: matchedName };
+        }
+      }
+      return dev;
     });
+
+    const prev = callLogsRef.current;
+    const jarvisAndManual = prev.filter((item) => item.source !== 'device_call_log');
+    const seenDeviceKeys = new Set<string>();
+    const merged = [...enrichedEntries];
+    for (const dev of enrichedEntries) {
+      seenDeviceKeys.add(`${sanitizeTel(dev.phone)}_${Math.floor(dev.timestamp / 15000)}`);
+    }
+    for (const local of jarvisAndManual) {
+      const key = `${sanitizeTel(local.phone)}_${Math.floor(local.timestamp / 15000)}`;
+      if (!seenDeviceKeys.has(key)) {
+        merged.push(local);
+      }
+    }
+    merged.sort((a, b) => b.timestamp - a.timestamp);
+    const nextMerged = merged.slice(0, 80);
+    callLogsRef.current = nextMerged;
+    setCallLogs(nextMerged);
+    return nextMerged;
+  };
+
+  const refreshLivePhoneDataIfNative = async (
+    requestPermsIfMissing = false
+  ): Promise<{ callLogs: CallLogItem[]; contacts: ContactItem[] }> => {
+    if (!isNativePhoneBridgeSupported()) {
+      return { callLogs: callLogsRef.current, contacts: contactsRef.current };
+    }
+    try {
+      const currentStatus = await getPhoneBridgeStatus();
+      const needsPrompt =
+        requestPermsIfMissing &&
+        (!currentStatus.readCallLog || !currentStatus.readContacts || !currentStatus.callPhone);
+      const status = needsPrompt
+        ? await requestPhoneBridgePermissions()
+        : currentStatus;
+      setPhoneBridgeStatus(status);
+
+      const [logRes, contactsRes] = await Promise.all([
+        status.readCallLog
+          ? fetchDeviceCallLog(60)
+          : Promise.resolve({ granted: false, entries: [] as CallLogItem[] }),
+        status.readContacts
+          ? fetchDeviceContacts(1000)
+          : Promise.resolve({
+              granted: false,
+              contacts: [] as Array<Omit<ContactItem, 'createdAt'>>,
+            }),
+      ]);
+
+      if (contactsRes.granted && contactsRes.contacts.length > 0) {
+        handleImportContactsBulk(
+          contactsRes.contacts.map((c) => ({
+            name: c.name,
+            phone: c.phone,
+            relation: c.relation || 'Phone',
+            source: 'device' as const,
+          }))
+        );
+      }
+
+      if (logRes.granted && logRes.entries.length > 0) {
+        mergeDeviceCallLogEntries(logRes.entries);
+      }
+    } catch {
+      // Keep cached contacts/call logs if native bridge read temporarily fails
+    }
+    return { callLogs: callLogsRef.current, contacts: contactsRef.current };
+  };
+
+  const refreshLiveCallLogIfNative = async (
+    requestPermsIfMissing = false
+  ): Promise<CallLogItem[]> => {
+    const res = await refreshLivePhoneDataIfNative(requestPermsIfMissing);
+    return res.callLogs;
   };
 
   const handleSyncDeviceCallLogAndContacts = async (requestPerms = true) => {
@@ -1223,12 +1326,8 @@ export default function App() {
 
       const [logRes, contactsRes] = await Promise.all([
         status.readCallLog ? fetchDeviceCallLog(60) : Promise.resolve({ granted: false, entries: [] }),
-        status.readContacts ? fetchDeviceContacts(300) : Promise.resolve({ granted: false, contacts: [] }),
+        status.readContacts ? fetchDeviceContacts(1000) : Promise.resolve({ granted: false, contacts: [] }),
       ]);
-
-      if (logRes.granted && logRes.entries.length > 0) {
-        mergeDeviceCallLogEntries(logRes.entries);
-      }
 
       let newContacts = 0;
       if (contactsRes.granted && contactsRes.contacts.length > 0) {
@@ -1240,6 +1339,10 @@ export default function App() {
             source: 'device' as const,
           }))
         );
+      }
+
+      if (logRes.granted && logRes.entries.length > 0) {
+        mergeDeviceCallLogEntries(logRes.entries);
       }
 
       if (!status.readCallLog && !status.readContacts) {
@@ -1273,10 +1376,29 @@ export default function App() {
         void handleSyncDeviceCallLogAndContacts(false);
       }
     });
+
+    const handleResumeSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      void refreshLivePhoneDataIfNative(false);
+    };
+    window.addEventListener('focus', handleResumeSync);
+    document.addEventListener('visibilitychange', handleResumeSync);
+
     return () => {
       cancelled = true;
+      window.removeEventListener('focus', handleResumeSync);
+      document.removeEventListener('visibilitychange', handleResumeSync);
     };
   }, []);
+
+  useEffect(() => {
+    if (activeView !== 'calls' || !isNativePhoneBridgeSupported()) return;
+    const shouldPrompt = !askedCallsPermOnTabRef.current && !phoneBridgeStatus.readCallLog;
+    if (shouldPrompt) {
+      askedCallsPermOnTabRef.current = true;
+    }
+    void handleSyncDeviceCallLogAndContacts(shouldPrompt);
+  }, [activeView]);
 
   const handleSendCommunicationMessage = async (
     contactName: string,
@@ -1364,28 +1486,44 @@ export default function App() {
   };
 
   const handleImportContactsBulk = (items: ImportedContactInput[]): number => {
-    let addedCount = 0;
-    setContacts((prev) => {
-      const seenPhones = new Set(prev.map((c) => sanitizeTel(c.phone)));
-      const next = [...prev];
-      const now = Date.now();
+    const prev = contactsRef.current;
+    const seenPhones = new Set<string>();
+    for (const c of prev) {
+      const tel = sanitizeTel(c.phone);
+      if (tel) seenPhones.add(tel);
+      const digits = tel.replace(/\D/g, '');
+      if (digits.length >= 10) seenPhones.add(digits.slice(-10));
+    }
 
-      for (const item of items) {
-        const cleanPhone = sanitizeTel(item.phone);
-        if (!cleanPhone || seenPhones.has(cleanPhone)) continue;
-        seenPhones.add(cleanPhone);
-        addedCount += 1;
-        next.push({
-          id: crypto.randomUUID(),
-          name: item.name,
-          phone: item.phone,
-          relation: item.relation,
-          source: item.source,
-          createdAt: now,
-        });
+    const next = [...prev];
+    const now = Date.now();
+    let addedCount = 0;
+
+    for (const item of items) {
+      const cleanPhone = sanitizeTel(item.phone);
+      const digits = cleanPhone.replace(/\D/g, '');
+      const last10 = digits.length >= 10 ? digits.slice(-10) : '';
+      if (!cleanPhone || seenPhones.has(cleanPhone) || (last10 && seenPhones.has(last10))) {
+        continue;
       }
-      return next;
-    });
+      seenPhones.add(cleanPhone);
+      if (last10) seenPhones.add(last10);
+      addedCount += 1;
+      next.push({
+        id: crypto.randomUUID(),
+        name: item.name,
+        phone: item.phone,
+        relation: item.relation,
+        source: item.source,
+        createdAt: now,
+      });
+    }
+
+    if (addedCount > 0) {
+      contactsRef.current = next;
+      setContacts(next);
+    }
+
     setContactSyncStatus({
       type: 'success',
       message:
@@ -2374,17 +2512,65 @@ export default function App() {
     }
     if (name === 'place_call') {
       const rawTarget = String(args.target || '').trim();
-      const matched = rawTarget
-        ? resolveRecipientTarget(rawTarget, contacts, callLogs)
+      const preferCallLog = Boolean(args.preferCallLog);
+      const rawFilter = String(args.callTypeFilter || 'any').toLowerCase();
+      const callTypeFilter: 'any' | 'missed' | 'incoming' | 'outgoing' =
+        rawFilter === 'missed' ||
+        rawFilter === 'incoming' ||
+        rawFilter === 'outgoing'
+          ? rawFilter
+          : 'any';
+
+      const cachedMatch = rawTarget
+        ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current, {
+            preferCallLog,
+            callTypeFilter,
+          })
         : null;
-      const phoneToDial = matched?.phone || '';
-      const displayName = matched?.name || rawTarget;
+
+      if (
+        isNativePhoneBridgeSupported() &&
+        rawTarget &&
+        (preferCallLog || callTypeFilter !== 'any' || !cachedMatch?.phone)
+      ) {
+        if (cachedMatch?.phone) {
+          args.resolvedPhone = sanitizeTel(cachedMatch.phone);
+        }
+        void refreshLivePhoneDataIfNative(true).then((freshData) => {
+          const freshMatch = resolveRecipientTarget(
+            rawTarget,
+            freshData.contacts,
+            freshData.callLogs,
+            {
+              preferCallLog,
+              callTypeFilter,
+            }
+          );
+          const finalMatch = freshMatch?.phone ? freshMatch : cachedMatch;
+          if (finalMatch?.phone) {
+            handlePlaceCall(finalMatch.name, finalMatch.phone, 'jarvis');
+          } else {
+            setActiveView('calls');
+            setContactSyncStatus({
+              type: 'error',
+              message: `Contacts aur Call Log me "${rawTarget}" nahi mila — Calls tab me Contact/Call Log sync check karein.`,
+            });
+          }
+        });
+        return cachedMatch?.phone
+          ? `Syncing live Phone & Call Log · calling "${cachedMatch.name}" (${cachedMatch.phone})`
+          : `Checking live Phone Contacts & Call Log for "${rawTarget}"...`;
+      }
+
+      const phoneToDial = cachedMatch?.phone || '';
+      const displayName = cachedMatch?.name || rawTarget;
       if (phoneToDial) {
         args.resolvedPhone = sanitizeTel(phoneToDial);
         handlePlaceCall(displayName, phoneToDial, 'jarvis');
-        return `Calling · "${displayName}" (${phoneToDial})${matched?.matchedFrom === 'call_log' ? ' from Call Log' : ''}`;
+        return `Calling · "${displayName}" (${phoneToDial})${cachedMatch?.matchedFrom === 'call_log' ? ' from Call Log' : cachedMatch?.matchedFrom === 'contact' ? ' from Contacts' : ''}`;
       }
-      return `Contact or call log entry "${rawTarget}" not found — sync Call Log or add in Calls`;
+      setActiveView('calls');
+      return `Contact or call log entry "${rawTarget}" not found — opened Calls tab`;
     }
     if (name === 'schedule_calendar_event') {
       const summary = String(args.summary || 'New Event');
@@ -2613,7 +2799,7 @@ export default function App() {
       const message = String(args.message || '').trim();
       const matched =
         rawTarget && rawTarget !== 'picker'
-          ? resolveRecipientTarget(rawTarget, contacts, callLogs)
+          ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current)
           : null;
       const phoneDigits = matched?.phone
         ? normalizePhoneForWhatsApp(matched.phone)
@@ -2656,9 +2842,22 @@ export default function App() {
       const rawTarget = String(args.target || '').trim();
       const message = String(args.message || '').trim();
       const matched = rawTarget
-        ? resolveRecipientTarget(rawTarget, contacts, callLogs)
+        ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current)
         : null;
       if (!matched?.phone) {
+        if (isNativePhoneBridgeSupported() && rawTarget) {
+          void refreshLivePhoneDataIfNative(true).then((freshData) => {
+            const freshMatch = resolveRecipientTarget(
+              rawTarget,
+              freshData.contacts,
+              freshData.callLogs
+            );
+            if (freshMatch?.phone) {
+              void executeDirectSms(freshMatch.phone, message, true);
+            }
+          });
+          return `Checking live Contacts & Call Log to send SMS to "${rawTarget}"...`;
+        }
         return `Contact or call log entry "${rawTarget}" not found — sync Call Log, add number in Calls, or provide digits.`;
       }
       const url = buildSmsUrl(matched.phone, message);
@@ -2686,9 +2885,27 @@ export default function App() {
       const rawTarget = String(args.target || '').trim();
       const message = String(args.message || '').trim();
       const matched = rawTarget
-        ? resolveRecipientTarget(rawTarget, contacts, callLogs)
+        ? resolveRecipientTarget(rawTarget, contactsRef.current, callLogsRef.current)
         : null;
       if (!matched?.phone) {
+        if (isNativePhoneBridgeSupported() && rawTarget) {
+          void refreshLivePhoneDataIfNative(true).then((freshData) => {
+            const freshMatch = resolveRecipientTarget(
+              rawTarget,
+              freshData.contacts,
+              freshData.callLogs
+            );
+            if (freshMatch?.phone) {
+              void handleSendCommunicationMessage(
+                freshMatch.name,
+                freshMatch.phone,
+                message,
+                'both'
+              );
+            }
+          });
+          return `Checking live Contacts & Call Log to send WhatsApp + SMS to "${rawTarget}"...`;
+        }
         return `Contact or call log entry "${rawTarget}" not found — sync Call Log or add number in Calls.`;
       }
       void handleSendCommunicationMessage(
@@ -4566,6 +4783,17 @@ export default function App() {
         ]);
       }
 
+      const asksPhoneOrCall =
+        /\b(call|call\s*log|contact|contacts|dial|phone|missed|incoming|outgoing|redial|ring|lagao|laga\s*do|mila|whatsapp|sms|message|bhejo|number|pichli|aakhri|akhiri)\b/i.test(
+          text
+        );
+      if (asksPhoneOrCall && isNativePhoneBridgeSupported()) {
+        await Promise.race([
+          refreshLivePhoneDataIfNative(false),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+        ]);
+      }
+
       const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -4576,7 +4804,7 @@ export default function App() {
           memories,
           tasks,
           notes,
-          contacts,
+          contacts: contactsRef.current,
           connectedApps,
           smartDevices,
           smartRoutines,
@@ -4589,7 +4817,7 @@ export default function App() {
           googleWorkspace,
           currentLocation: currentLocationRef.current || undefined,
           clientTimeContext: getClientTimeContext(),
-          recentCallLogs: callLogs.slice(0, 20),
+          recentCallLogs: callLogsRef.current.slice(0, 25),
           screenContext: {
             activeView,
             isScreenSharing: screenShare.isSharing,
@@ -5263,6 +5491,7 @@ export default function App() {
             onSyncDeviceCallLogAndContacts={() =>
               void handleSyncDeviceCallLogAndContacts(true)
             }
+            onOpenPhoneAppSettings={() => void openPhoneAppSettings()}
             onImportContactsBulk={handleImportContactsBulk}
             onReportContactError={(message) =>
               setContactSyncStatus({ type: 'error', message })

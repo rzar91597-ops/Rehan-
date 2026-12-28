@@ -10,6 +10,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.CallLog;
 import android.provider.ContactsContract;
+import android.provider.Settings;
 import android.telephony.SmsManager;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSArray;
@@ -73,7 +74,8 @@ public class JarvisPhonePlugin extends Plugin {
             return;
         }
 
-        int limit = Math.max(1, Math.min(200, call.getInt("limit", 60)));
+        Integer rawLimit = call.getInt("limit", 60);
+        int limit = Math.max(1, Math.min(200, rawLimit != null ? rawLimit : 60));
         JSArray entries = new JSArray();
 
         String[] projection = new String[] {
@@ -166,7 +168,8 @@ public class JarvisPhonePlugin extends Plugin {
             return;
         }
 
-        int limit = Math.max(1, Math.min(500, call.getInt("limit", 300)));
+        Integer rawLimit = call.getInt("limit", 1000);
+        int limit = Math.max(1, Math.min(2000, rawLimit != null ? rawLimit : 1000));
         JSArray contacts = new JSArray();
         Set<String> seenNumbers = new HashSet<>();
 
@@ -257,7 +260,7 @@ public class JarvisPhonePlugin extends Plugin {
             return;
         }
 
-        Uri telUri = Uri.parse("tel:" + Uri.encode(cleanPhone));
+        Uri telUri = Uri.parse("tel:" + Uri.encode(cleanPhone, "+"));
         boolean canDirectCall = hasPermission(Manifest.permission.CALL_PHONE);
 
         if (canDirectCall) {
@@ -396,6 +399,22 @@ public class JarvisPhonePlugin extends Plugin {
             call.resolve(res);
         } catch (Exception e) {
             call.reject("Unable to launch WhatsApp: " + e.getMessage());
+        }
+    }
+
+    @PluginMethod
+    public void openAppSettings(PluginCall call) {
+        try {
+            Context context = getContext();
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.fromParts("package", context.getPackageName(), null));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            JSObject res = new JSObject();
+            res.put("ok", true);
+            call.resolve(res);
+        } catch (Exception e) {
+            call.reject("Unable to open app settings: " + e.getMessage());
         }
     }
 
