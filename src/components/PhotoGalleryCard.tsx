@@ -9,6 +9,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { resolveApiUrl } from '../lib/apiBase';
 import type { PhotoItem } from '../types/assistant';
 
 interface PhotoGalleryCardProps {
@@ -27,7 +28,7 @@ function downloadPhotoUrl(url: string, title: string) {
       .replace(/^-+|-+$/g, '')
       .slice(0, 48) || 'jarvis-photo';
   const a = document.createElement('a');
-  a.href = url;
+  a.href = resolveApiUrl(url);
   a.download = `${slug}.jpg`;
   document.body.appendChild(a);
   a.click();
@@ -120,7 +121,7 @@ export function PhotoGalleryCard({
                       aria-label={`Expand photo: ${photo.title}`}
                     >
                       <img
-                        src={photo.imageUrl}
+                        src={resolveApiUrl(photo.imageUrl)}
                         alt={photo.title}
                         referrerPolicy="no-referrer"
                         loading="lazy"
@@ -306,7 +307,7 @@ export function PhotoGalleryCard({
 
             <div className="relative flex-1 overflow-auto p-4 sm:p-6 flex items-center justify-center bg-[#04080F]">
               <img
-                src={activePhoto.imageUrl}
+                src={resolveApiUrl(activePhoto.imageUrl)}
                 alt={activePhoto.title}
                 referrerPolicy="no-referrer"
                 className="max-h-[70vh] w-auto max-w-full rounded-lg object-contain"

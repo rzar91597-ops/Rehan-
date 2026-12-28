@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch } from './lib/apiBase';
+import { apiFetch, getClientTimeContext } from './lib/apiBase';
+import {
+  disableBackgroundService,
+  enableBackgroundService,
+  subscribeBackgroundStateChanges,
+  updateBackgroundServiceStatus,
+} from './lib/backgroundMode';
 import { AudioLines, Lock, Mic, MicOff, Monitor, MonitorOff, ShieldAlert, ShieldCheck, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { BottomNavTabs, Header } from './components/Header';
@@ -41,10 +47,21 @@ import {
   isDirectProtocolUrl,
   mergeDefaultConnectedApps,
   normalizePhoneForWhatsApp,
-  resolveContactByTarget,
+  resolveRecipientTarget,
   shareViaSystemSheet,
   triggerAppAnchor,
 } from './lib/appConnector';
+import {
+  executeDirectPhoneCall,
+  executeDirectSms,
+  executeWhatsAppMessage,
+  fetchDeviceCallLog,
+  fetchDeviceContacts,
+  getPhoneBridgeStatus,
+  isNativePhoneBridgeSupported,
+  requestPhoneBridgePermissions,
+  type PhoneBridgeStatus,
+} from './lib/phoneBridge';
 import {
   DEFAULT_EXTERNAL_BRIDGE_CONFIG,
   dispatchExternalBridgeCommand,
@@ -171,6 +188,7 @@ const DEFAULT_PROFILE: UserProfile = {
   voiceName: 'Charon',
   autoSpeak: false,
   alwaysActive: true,
+  backgroundMode: true,
   lockScreenMode: true,
   lockScreenAlerts: false,
   voiceLockEnabled: false,
@@ -312,6 +330,15 @@ export default function App() {
   } | null>(null);
   const [needsGoogleAuth, setNeedsGoogleAuth] = useState(true);
   const [isSyncingContacts, setIsSyncingContacts] = useState(false);
+  const [isSyncingCallLog, setIsSyncingCallLog] = useState(false);
+  const [phoneBridgeStatus, setPhoneBridgeStatus] = useState<PhoneBridgeStatus>(() => ({
+    nativeSupported: isNativePhoneBridgeSupported(),
+    readCallLog: false,
+    readContacts: false,
+    callPhone: false,
+    sendSms: false,
+    whatsappInstalled: false,
+  }));
   const [contactSyncStatus, setContactSyncStatus] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -678,6 +705,41 @@ export default function App() {
   }, [musicVolume]);
 
   useEffect(() => {
+    if (!currentMusicTrack || typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+      return;
+    }
+    syncMusicMediaSession(currentMusicTrack, isMusicPlaying);
+    const ms = navigator.mediaSession;
+    try {
+      ms.setActionHandler('play', () => {
+        if (!isMusicPlaying) toggleMusicPlayPause();
+      });
+      ms.setActionHandler('pause', () => {
+        if (isMusicPlaying) toggleMusicPlayPause();
+      });
+      ms.setActionHandler('nexttrack', () => {
+        playNextTrack();
+      });
+      ms.setActionHandler('previoustrack', () => {
+        playPreviousTrack();
+      });
+      ms.setActionHandler('stop', () => {
+        stopAndCloseMusic();
+      });
+    } catch {
+      // Ignore unsupported MediaSession action handlers
+    }
+  }, [
+    currentMusicTrack,
+    isMusicPlaying,
+    syncMusicMediaSession,
+    toggleMusicPlayPause,
+    playNextTrack,
+    playPreviousTrack,
+    stopAndCloseMusic,
+  ]);
+
+  useEffect(() => {
     if (activeView === 'music' && musicQueue.length === 0 && !isMusicSearching) {
       void searchAndPlayMusic('Arijit Singh Bollywood Hits', { autoPlay: false });
     }
@@ -777,6 +839,79 @@ export default function App() {
       }
     };
   }, [refreshBrowserHardwareStatus]);
+
+  // Keep native Android foreground background service synchronized with user preference, voice, and music
+  const backgroundActive = profile.backgroundMode !== false;
+  const isAiSpeakingNow = voiceHudState.aiLevel > 0.05;
+  useEffect(() => {
+    const assistantTitle = profile.assistantName?.trim() || 'JARVIS';
+    const track =
+      musicCurrentIndex >= 0 && musicCurrentIndex < musicQueue.length
+        ? musicQueue[musicCurrentIndex]
+        : null;
+    const subtitle =
+      isMusicPlaying && track
+        ? `Playing: ${track.title} · ${track.artist}`
+        : voiceHudState.status === 'active'
+          ? voiceHudState.isMuted
+            ? 'Voice standby (Muted) · Background Active'
+            : 'Always Listening · Screen off me bhi active'
+          : 'Background me active · Voice & Alerts ready';
+
+    if (backgroundActive || isMusicPlaying) {
+      void enableBackgroundService({
+        title: `${assistantTitle} · Background Active`,
+        subtitle,
+      });
+    } else {
+      void disableBackgroundService();
+    }
+    // Only re-run service start/stop when background toggle or music playing state flips
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [backgroundActive, isMusicPlaying]);
+
+  useEffect(() => {
+    if (!backgroundActive && !isMusicPlaying) return;
+    const assistantTitle = profile.assistantName?.trim() || 'JARVIS';
+    const track =
+      musicCurrentIndex >= 0 && musicCurrentIndex < musicQueue.length
+        ? musicQueue[musicCurrentIndex]
+        : null;
+    const subtitle =
+      isMusicPlaying && track
+        ? `Playing: ${track.title} · ${track.artist}`
+        : isAiSpeakingNow
+          ? `${assistantTitle} speaking...`
+          : voiceHudState.status === 'active'
+            ? voiceHudState.isMuted
+              ? 'Voice standby (Muted)'
+              : 'Always Listening · Background Active'
+            : voiceHudState.isReconnecting || voiceHudState.status === 'connecting'
+              ? 'Voice reconnecting in background...'
+              : 'Background Standby · Tap Open';
+    void updateBackgroundServiceStatus({
+      title: `${assistantTitle} · Background Active`,
+      subtitle,
+    });
+  }, [
+    backgroundActive,
+    profile.assistantName,
+    isMusicPlaying,
+    musicCurrentIndex,
+    musicQueue,
+    voiceHudState.status,
+    voiceHudState.isMuted,
+    voiceHudState.isReconnecting,
+    isAiSpeakingNow,
+  ]);
+
+  useEffect(() => {
+    return subscribeBackgroundStateChanges((data) => {
+      if (!data.active && !data.serviceRunning) {
+        setProfile((p) => ({ ...p, backgroundMode: false }));
+      }
+    });
+  }, [setProfile]);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -1047,12 +1182,171 @@ export default function App() {
   const triggerNativeDial = (phone: string) => {
     const clean = sanitizeTel(phone);
     if (!clean) return;
-    const anchor = document.createElement('a');
-    anchor.href = `tel:${clean}`;
-    anchor.style.display = 'none';
-    document.body.appendChild(anchor);
-    anchor.click();
-    document.body.removeChild(anchor);
+    void executeDirectPhoneCall(clean);
+  };
+
+  const mergeDeviceCallLogEntries = (deviceEntries: CallLogItem[]) => {
+    if (!deviceEntries.length) return;
+    setCallLogs((prev) => {
+      const jarvisAndManual = prev.filter((item) => item.source !== 'device_call_log');
+      const seenDeviceKeys = new Set<string>();
+      const merged = [...deviceEntries];
+      for (const dev of deviceEntries) {
+        seenDeviceKeys.add(`${sanitizeTel(dev.phone)}_${Math.floor(dev.timestamp / 15000)}`);
+      }
+      for (const local of jarvisAndManual) {
+        const key = `${sanitizeTel(local.phone)}_${Math.floor(local.timestamp / 15000)}`;
+        if (!seenDeviceKeys.has(key)) {
+          merged.push(local);
+        }
+      }
+      merged.sort((a, b) => b.timestamp - a.timestamp);
+      return merged.slice(0, 80);
+    });
+  };
+
+  const handleSyncDeviceCallLogAndContacts = async (requestPerms = true) => {
+    if (!isNativePhoneBridgeSupported()) {
+      setContactSyncStatus({
+        type: 'success',
+        message: 'Browser mode me dialed calls aur saved/Google contacts use hote hain. Real Call Log sync Android APK me chalta hai.',
+      });
+      return;
+    }
+
+    setIsSyncingCallLog(true);
+    try {
+      const status = requestPerms
+        ? await requestPhoneBridgePermissions()
+        : await getPhoneBridgeStatus();
+      setPhoneBridgeStatus(status);
+
+      const [logRes, contactsRes] = await Promise.all([
+        status.readCallLog ? fetchDeviceCallLog(60) : Promise.resolve({ granted: false, entries: [] }),
+        status.readContacts ? fetchDeviceContacts(300) : Promise.resolve({ granted: false, contacts: [] }),
+      ]);
+
+      if (logRes.granted && logRes.entries.length > 0) {
+        mergeDeviceCallLogEntries(logRes.entries);
+      }
+
+      let newContacts = 0;
+      if (contactsRes.granted && contactsRes.contacts.length > 0) {
+        newContacts = handleImportContactsBulk(
+          contactsRes.contacts.map((c) => ({
+            name: c.name,
+            phone: c.phone,
+            relation: c.relation || 'Phone',
+            source: 'device' as const,
+          }))
+        );
+      }
+
+      if (!status.readCallLog && !status.readContacts) {
+        setContactSyncStatus({
+          type: 'error',
+          message: 'Phone Call Log aur Contacts permission allow karein taaki recent calls se direct call aur message lag sake.',
+        });
+      } else {
+        setContactSyncStatus({
+          type: 'success',
+          message: `Synced ${logRes.entries.length} call log entries${newContacts > 0 ? ` & ${newContacts} new contacts` : ''}.`,
+        });
+      }
+    } catch (err) {
+      setContactSyncStatus({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'Unable to sync phone call log.',
+      });
+    } finally {
+      setIsSyncingCallLog(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isNativePhoneBridgeSupported()) return;
+    let cancelled = false;
+    void getPhoneBridgeStatus().then((status) => {
+      if (cancelled) return;
+      setPhoneBridgeStatus(status);
+      if (status.readCallLog || status.readContacts) {
+        void handleSyncDeviceCallLogAndContacts(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSendCommunicationMessage = async (
+    contactName: string,
+    phone: string,
+    message: string,
+    channel: 'whatsapp' | 'sms' | 'both'
+  ): Promise<string> => {
+    const cleanPhone = sanitizeTel(phone);
+    if (!cleanPhone && channel !== 'whatsapp') {
+      return 'Valid phone number required for SMS.';
+    }
+
+    const parts: string[] = [];
+    if (channel === 'sms' || channel === 'both') {
+      const smsRes = await executeDirectSms(cleanPhone, message, true);
+      if (!isNativePhoneBridgeSupported()) {
+        const url = buildSmsUrl(cleanPhone, message);
+        setPendingAppLaunch({
+          id: crypto.randomUUID(),
+          appId: 'sms',
+          appName: 'Messages (SMS)',
+          actionLabel: `SMS → ${contactName}`,
+          detail: message || `Text ${cleanPhone}`,
+          url,
+          category: 'communication',
+          isDirectProtocol: true,
+          shareTitle: `SMS to ${contactName}`,
+          shareText: message || undefined,
+          createdAt: Date.now(),
+        });
+      }
+      parts.push(smsRes.mode === 'direct_sms' ? 'SMS sent directly' : 'SMS ready');
+    }
+
+    if (channel === 'whatsapp' || channel === 'both') {
+      const waDigits = cleanPhone ? normalizePhoneForWhatsApp(cleanPhone) : '';
+      const waRes = await executeWhatsAppMessage(cleanPhone, message);
+      if (!isNativePhoneBridgeSupported()) {
+        const url = buildWhatsAppUrl(waDigits, message);
+        const nativeUrl = waDigits
+          ? `whatsapp://send?phone=${waDigits}${message ? `&text=${encodeURIComponent(message)}` : ''}`
+          : message
+            ? `whatsapp://send?text=${encodeURIComponent(message)}`
+            : 'whatsapp://';
+        const smsFallbackUrl =
+          channel === 'both' && cleanPhone ? buildSmsUrl(cleanPhone, message) : undefined;
+        setPendingAppLaunch({
+          id: crypto.randomUUID(),
+          appId: 'whatsapp',
+          appName: channel === 'both' ? 'WhatsApp + SMS' : 'WhatsApp',
+          actionLabel:
+            channel === 'both'
+              ? `WhatsApp + SMS → ${contactName}`
+              : `WhatsApp → ${contactName}`,
+          detail: message || `Open WhatsApp chat with ${contactName}`,
+          url,
+          nativeUrl,
+          secondaryUrl: smsFallbackUrl,
+          secondaryLabel: smsFallbackUrl ? 'Open SMS' : undefined,
+          category: 'communication',
+          isDirectProtocol: false,
+          shareTitle: `Message for ${contactName}`,
+          shareText: message || undefined,
+          createdAt: Date.now(),
+        });
+      }
+      parts.push(waRes.mode === 'whatsapp_app' ? 'WhatsApp opened' : 'WhatsApp ready');
+    }
+
+    return `${parts.join(' · ')} → ${contactName}`;
   };
 
   const handleAddContact = (name: string, phone: string, relation: string) => {
@@ -2080,24 +2374,17 @@ export default function App() {
     }
     if (name === 'place_call') {
       const rawTarget = String(args.target || '').trim();
-      const lower = rawTarget.toLowerCase();
-      const cleanDigits = sanitizeTel(rawTarget);
-      const matched = contacts.find(
-        (c) =>
-          c.name.toLowerCase() === lower ||
-          c.name.toLowerCase().includes(lower) ||
-          (cleanDigits.length >= 4 &&
-            sanitizeTel(c.phone).includes(cleanDigits))
-      );
-      const phoneToDial =
-        matched?.phone || (cleanDigits.length >= 3 ? cleanDigits : '');
+      const matched = rawTarget
+        ? resolveRecipientTarget(rawTarget, contacts, callLogs)
+        : null;
+      const phoneToDial = matched?.phone || '';
       const displayName = matched?.name || rawTarget;
       if (phoneToDial) {
         args.resolvedPhone = sanitizeTel(phoneToDial);
         handlePlaceCall(displayName, phoneToDial, 'jarvis');
-        return `Calling · "${displayName}" (${phoneToDial})`;
+        return `Calling · "${displayName}" (${phoneToDial})${matched?.matchedFrom === 'call_log' ? ' from Call Log' : ''}`;
       }
-      return `Contact "${rawTarget}" not found — add them in Calls`;
+      return `Contact or call log entry "${rawTarget}" not found — sync Call Log or add in Calls`;
     }
     if (name === 'schedule_calendar_event') {
       const summary = String(args.summary || 'New Event');
@@ -2324,9 +2611,10 @@ export default function App() {
       }
       const rawTarget = String(args.target || '').trim();
       const message = String(args.message || '').trim();
-      const matched = rawTarget
-        ? resolveContactByTarget(rawTarget, contacts)
-        : null;
+      const matched =
+        rawTarget && rawTarget !== 'picker'
+          ? resolveRecipientTarget(rawTarget, contacts, callLogs)
+          : null;
       const phoneDigits = matched?.phone
         ? normalizePhoneForWhatsApp(matched.phone)
         : '';
@@ -2338,22 +2626,26 @@ export default function App() {
           : 'whatsapp://';
       args.launchUrl = url;
       args.isDirectProtocol = false;
-      triggerAppAnchor(url);
-      const labelTarget = matched?.name || (rawTarget && rawTarget !== 'picker' ? rawTarget : 'WhatsApp contact');
-      setPendingAppLaunch({
-        id: crypto.randomUUID(),
-        appId: 'whatsapp',
-        appName: 'WhatsApp',
-        actionLabel: `WhatsApp → ${labelTarget}`,
-        detail: message || `Open WhatsApp chat with ${labelTarget}`,
-        url,
-        nativeUrl,
-        category: 'communication',
-        isDirectProtocol: false,
-        shareTitle: `Message for ${labelTarget}`,
-        shareText: message || undefined,
-        createdAt: Date.now(),
-      });
+      void executeWhatsAppMessage(matched?.phone || '', message);
+      const labelTarget =
+        matched?.name ||
+        (rawTarget && rawTarget !== 'picker' ? rawTarget : 'WhatsApp contact');
+      if (!isNativePhoneBridgeSupported()) {
+        setPendingAppLaunch({
+          id: crypto.randomUUID(),
+          appId: 'whatsapp',
+          appName: 'WhatsApp',
+          actionLabel: `WhatsApp → ${labelTarget}`,
+          detail: message || `Open WhatsApp chat with ${labelTarget}`,
+          url,
+          nativeUrl,
+          category: 'communication',
+          isDirectProtocol: false,
+          shareTitle: `Message for ${labelTarget}`,
+          shareText: message || undefined,
+          createdAt: Date.now(),
+        });
+      }
       return `WhatsApp ready · ${labelTarget}`;
     }
     if (name === 'send_sms') {
@@ -2364,29 +2656,48 @@ export default function App() {
       const rawTarget = String(args.target || '').trim();
       const message = String(args.message || '').trim();
       const matched = rawTarget
-        ? resolveContactByTarget(rawTarget, contacts)
+        ? resolveRecipientTarget(rawTarget, contacts, callLogs)
         : null;
       if (!matched?.phone) {
-        return `Contact "${rawTarget}" not found — add number in Calls or provide digits.`;
+        return `Contact or call log entry "${rawTarget}" not found — sync Call Log, add number in Calls, or provide digits.`;
       }
       const url = buildSmsUrl(matched.phone, message);
       args.launchUrl = url;
       args.isDirectProtocol = true;
-      triggerAppAnchor(url);
-      setPendingAppLaunch({
-        id: crypto.randomUUID(),
-        appId: 'sms',
-        appName: 'Messages (SMS)',
-        actionLabel: `SMS → ${matched.name}`,
-        detail: message || `Text ${matched.phone}`,
-        url,
-        category: 'communication',
-        isDirectProtocol: true,
-        shareTitle: `SMS to ${matched.name}`,
-        shareText: message || undefined,
-        createdAt: Date.now(),
-      });
-      return `SMS ready · ${matched.name} (${matched.phone})`;
+      void executeDirectSms(matched.phone, message, true);
+      if (!isNativePhoneBridgeSupported()) {
+        setPendingAppLaunch({
+          id: crypto.randomUUID(),
+          appId: 'sms',
+          appName: 'Messages (SMS)',
+          actionLabel: `SMS → ${matched.name}`,
+          detail: message || `Text ${matched.phone}`,
+          url,
+          category: 'communication',
+          isDirectProtocol: true,
+          shareTitle: `SMS to ${matched.name}`,
+          shareText: message || undefined,
+          createdAt: Date.now(),
+        });
+      }
+      return `SMS dispatched · ${matched.name} (${matched.phone})`;
+    }
+    if (name === 'send_dual_message') {
+      const rawTarget = String(args.target || '').trim();
+      const message = String(args.message || '').trim();
+      const matched = rawTarget
+        ? resolveRecipientTarget(rawTarget, contacts, callLogs)
+        : null;
+      if (!matched?.phone) {
+        return `Contact or call log entry "${rawTarget}" not found — sync Call Log or add number in Calls.`;
+      }
+      void handleSendCommunicationMessage(
+        matched.name,
+        matched.phone,
+        message,
+        'both'
+      );
+      return `WhatsApp + SMS dispatched · ${matched.name} (${matched.phone})`;
     }
     if (name === 'navigate_maps') {
       const mapsApp = connectedApps.find((a) => a.id === 'google_maps');
@@ -3632,6 +3943,10 @@ export default function App() {
         ? `Locating live GPS & nearby ${nearbyCategory}...`
         : 'Fetching your live GPS location & street address...';
     }
+    if (name === 'get_current_time') {
+      const clock = getClientTimeContext();
+      return `Current Time: ${clock.localTime} · ${clock.localDate} (${clock.timeZone})`;
+    }
     return 'Action completed.';
   };
 
@@ -3700,6 +4015,7 @@ export default function App() {
       });
       const data = (await resp.json()) as {
         photos?: PhotoItem[];
+        resolvedQuery?: string;
         error?: string;
       };
       if (!resp.ok) {
@@ -3707,6 +4023,11 @@ export default function App() {
       }
 
       const foundPhotos = Array.isArray(data.photos) ? data.photos : [];
+      const topicLabel = data.resolvedQuery?.trim() || cleanQuery;
+      const caption =
+        topicLabel.toLowerCase() !== cleanQuery.toLowerCase()
+          ? `Here are **${foundPhotos.length}** verified photos for **${topicLabel}** (for *"${cleanQuery}"*). Tap any photo to expand or download.`
+          : `Here are **${foundPhotos.length}** verified photos for **${cleanQuery}**. Tap any photo to expand or download.`;
       setConversations((prev) =>
         prev.map((c) =>
           c.id === targetConvId
@@ -3719,8 +4040,8 @@ export default function App() {
                         ...m,
                         content:
                           foundPhotos.length > 0
-                            ? `Here are **${foundPhotos.length}** verified photos for **${cleanQuery}**. Click any photo to expand or download.`
-                            : `No verified public photos were found for **${cleanQuery}**. Try another subject name or switch to **SVG/PNG** mode to generate an illustration.`,
+                            ? caption
+                            : `**${cleanQuery}** ke liye abhi koi verified photo nahi mili. Koi aur naam likhein ya **SVG/PNG** mode se custom artwork banwayein.`,
                         photos: foundPhotos,
                         photosLoading: false,
                         isStreaming: false,
@@ -4267,6 +4588,8 @@ export default function App() {
           })),
           googleWorkspace,
           currentLocation: currentLocationRef.current || undefined,
+          clientTimeContext: getClientTimeContext(),
+          recentCallLogs: callLogs.slice(0, 20),
           screenContext: {
             activeView,
             isScreenSharing: screenShare.isSharing,
@@ -4665,6 +4988,7 @@ export default function App() {
             tasks={tasks}
             notes={notes}
             contacts={contacts}
+            callLogs={callLogs}
             connectedApps={connectedApps}
             smartDevices={smartDevices}
             smartRoutines={smartRoutines}
@@ -4930,10 +5254,15 @@ export default function App() {
             googleUser={googleUser}
             needsGoogleAuth={needsGoogleAuth}
             isSyncingContacts={isSyncingContacts}
+            isSyncingCallLog={isSyncingCallLog}
+            phoneBridgeStatus={phoneBridgeStatus}
             contactSyncStatus={contactSyncStatus}
             onConnectGoogleContacts={handleConnectGoogleContacts}
             onSyncGoogleContacts={handleSyncGoogleContacts}
             onDisconnectGoogle={handleDisconnectGoogle}
+            onSyncDeviceCallLogAndContacts={() =>
+              void handleSyncDeviceCallLogAndContacts(true)
+            }
             onImportContactsBulk={handleImportContactsBulk}
             onReportContactError={(message) =>
               setContactSyncStatus({ type: 'error', message })
@@ -4943,6 +5272,7 @@ export default function App() {
               setContacts((prev) => prev.filter((c) => c.id !== id))
             }
             onPlaceCall={handlePlaceCall}
+            onSendMessage={handleSendCommunicationMessage}
           />
         )}
 

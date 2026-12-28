@@ -201,7 +201,7 @@ export function ChatView({
 }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [useWebSearch, setUseWebSearch] = useState(true);
+  const [useWebSearch, setUseWebSearch] = useState(false);
   const [thinkingMode, setThinkingMode] = useState<ThinkingMode>('smart');
   const [showComposerOptions, setShowComposerOptions] = useState(false);
   const [svgMode, setSvgMode] = useState(false);

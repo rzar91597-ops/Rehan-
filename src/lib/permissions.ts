@@ -197,6 +197,7 @@ export function mapToolToPermission(
     case 'place_call':
     case 'send_whatsapp':
     case 'send_sms':
+    case 'send_dual_message':
       return { permissionId: 'contacts_data', isHighPrivilege: false };
     case 'schedule_calendar_event':
     case 'send_email':

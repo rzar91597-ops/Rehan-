@@ -53,6 +53,8 @@ export interface PendingAppLaunch {
   isDirectProtocol?: boolean;
   shareTitle?: string;
   shareText?: string;
+  secondaryUrl?: string;
+  secondaryLabel?: string;
   createdAt: number;
 }
 
@@ -85,6 +87,7 @@ export interface ToolAction {
     | 'close_app'
     | 'send_whatsapp'
     | 'send_sms'
+    | 'send_dual_message'
     | 'navigate_maps'
     | 'play_media'
     | 'control_music'
@@ -104,7 +107,8 @@ export interface ToolAction {
     | 'sing_song'
     | 'delete_chat'
     | 'delete_media'
-    | 'get_current_location';
+    | 'get_current_location'
+    | 'get_current_time';
   summary: string;
   args: Record<string, unknown>;
 }
@@ -279,7 +283,10 @@ export interface CallLogItem {
   id: string;
   contactName: string;
   phone: string;
-  initiatedBy: 'manual' | 'jarvis';
+  initiatedBy: 'manual' | 'jarvis' | 'device';
+  callType?: 'incoming' | 'outgoing' | 'missed' | 'rejected' | 'unknown';
+  durationSec?: number;
+  source?: 'jarvis' | 'device_call_log';
   timestamp: number;
 }
 
@@ -302,6 +309,7 @@ export interface UserProfile {
   voiceName: VoiceName;
   autoSpeak: boolean;
   alwaysActive?: boolean;
+  backgroundMode?: boolean;
   lockScreenMode?: boolean;
   lockScreenAlerts?: boolean;
   voiceLockEnabled?: boolean;

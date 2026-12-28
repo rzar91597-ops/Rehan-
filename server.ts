@@ -1,5 +1,6 @@
 import express from 'express';
 import http from 'http';
+import fs from 'fs';
 import dotenv from 'dotenv';
 import dns from 'dns/promises';
 import net from 'net';
@@ -163,14 +164,14 @@ const toolDeclarations: FunctionDeclaration[] = [
   {
     name: 'place_call',
     description:
-      'Initiate a phone call to a saved contact by name or directly to a phone number.',
+      'Place a phone call directly to a saved contact, a recent Call Log entry (including "last call", "last missed call", or recent caller name), or a phone number.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         target: {
           type: Type.STRING,
           description:
-            'Contact name (e.g., "Mom", "Rahul") or phone number to dial.',
+            'Contact name, Call Log caller name, "last call", "last missed call", or phone number to dial.',
         },
       },
       required: ['target'],
@@ -385,18 +386,18 @@ const toolDeclarations: FunctionDeclaration[] = [
   {
     name: 'send_whatsapp',
     description:
-      'Send or prepare a pre-filled WhatsApp message to a contact by name, phone number, or open WhatsApp picker.',
+      'Send or prepare a pre-filled WhatsApp message to a saved contact, recent Call Log entry ("last call", "last missed call"), phone number, or open WhatsApp picker.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         target: {
           type: Type.STRING,
           description:
-            'Contact name (e.g. "Mom", "Rahul"), phone number, or "picker" if no recipient was named.',
+            'Contact name (e.g. "Mom", "Rahul"), Call Log entry ("last call", "last missed call"), phone number, or "picker" if no recipient was named.',
         },
         message: {
           type: Type.STRING,
-          description: 'Message text to pre-fill in WhatsApp.',
+          description: 'Message text to pre-fill/send in WhatsApp.',
         },
       },
       required: ['message'],
@@ -405,17 +406,36 @@ const toolDeclarations: FunctionDeclaration[] = [
   {
     name: 'send_sms',
     description:
-      'Compose a native SMS text message to a saved contact or phone number.',
+      'Send a native SMS text message (direct SMS on Android APK or SMS composer) to a saved contact, Call Log entry, or phone number.',
     parameters: {
       type: Type.OBJECT,
       properties: {
         target: {
           type: Type.STRING,
-          description: 'Contact name or phone number.',
+          description: 'Contact name, Call Log entry ("last call", "last missed call"), or phone number.',
         },
         message: {
           type: Type.STRING,
           description: 'SMS body text.',
+        },
+      },
+      required: ['target', 'message'],
+    },
+  },
+  {
+    name: 'send_dual_message',
+    description:
+      'Send the same message via BOTH WhatsApp AND SMS together to a saved contact, recent Call Log entry ("last call", "last missed call"), or phone number.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        target: {
+          type: Type.STRING,
+          description: 'Contact name, Call Log entry ("last call", "last missed call"), or phone number.',
+        },
+        message: {
+          type: Type.STRING,
+          description: 'Message text to send on both WhatsApp and SMS.',
         },
       },
       required: ['target', 'message'],
@@ -991,6 +1011,15 @@ const toolDeclarations: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'get_current_time',
+    description:
+      'Get the exact current local time, date, day of the week, and timezone for the user right now. ALWAYS call this whenever the user asks "Time kya hua hai?", "Abhi kitne baje hain?", "What time is it?", "Today date?", or "Aaj kaun sa din hai?" so the answer is accurate to the second.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {},
+    },
+  },
 ];
 
 interface IncomingAttachment {
@@ -1101,6 +1130,139 @@ interface IncomingLocationContext {
   updatedAt?: number;
 }
 
+interface IncomingTimeContext {
+  timeZone?: string;
+  utcOffsetMinutes?: number;
+  localDateTime?: string;
+  localTime?: string;
+  localDate?: string;
+  isoNow?: string;
+}
+
+interface IncomingCallLogEntry {
+  contactName: string;
+  phone: string;
+  callType?: string;
+  durationSec?: number;
+  timestamp?: number;
+  initiatedBy?: string;
+}
+
+function resolveEffectiveTimeZone(
+  timeCtx?: IncomingTimeContext,
+  location?: IncomingLocationContext
+): string | undefined {
+  const rawTz = typeof timeCtx?.timeZone === 'string' ? timeCtx.timeZone.trim() : '';
+  if (rawTz) {
+    try {
+      new Intl.DateTimeFormat('en-US', { timeZone: rawTz }).format(new Date());
+      return rawTz;
+    } catch {
+      // Invalid IANA timezone string
+    }
+  }
+  if (location?.country && /\bindia\b/i.test(location.country)) {
+    return 'Asia/Kolkata';
+  }
+  if (typeof timeCtx?.utcOffsetMinutes === 'number' && timeCtx.utcOffsetMinutes === 330) {
+    return 'Asia/Kolkata';
+  }
+  return undefined;
+}
+
+function formatUserLocalClock(
+  timeCtx?: IncomingTimeContext,
+  location?: IncomingLocationContext
+): {
+  formattedDateTime: string;
+  formattedTime: string;
+  formattedDate: string;
+  timeZoneLabel: string;
+  isoUtc: string;
+} {
+  const now = new Date();
+  const tz = resolveEffectiveTimeZone(timeCtx, location);
+
+  if (tz) {
+    const formattedTime = now.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+      timeZone: tz,
+    });
+    const formattedDate = now.toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone: tz,
+    });
+    return {
+      formattedDateTime: `${formattedDate} at ${formattedTime}`,
+      formattedTime,
+      formattedDate,
+      timeZoneLabel: tz,
+      isoUtc: now.toISOString(),
+    };
+  }
+
+  if (
+    typeof timeCtx?.utcOffsetMinutes === 'number' &&
+    Number.isFinite(timeCtx.utcOffsetMinutes)
+  ) {
+    const shifted = new Date(now.getTime() + timeCtx.utcOffsetMinutes * 60_000);
+    const formattedTime = shifted.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+      timeZone: 'UTC',
+    });
+    const formattedDate = shifted.toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone: 'UTC',
+    });
+    const sign = timeCtx.utcOffsetMinutes >= 0 ? '+' : '-';
+    const absMin = Math.abs(Math.round(timeCtx.utcOffsetMinutes));
+    const hh = String(Math.floor(absMin / 60)).padStart(2, '0');
+    const mm = String(absMin % 60).padStart(2, '0');
+    return {
+      formattedDateTime: `${formattedDate} at ${formattedTime}`,
+      formattedTime,
+      formattedDate,
+      timeZoneLabel: `UTC${sign}${hh}:${mm}`,
+      isoUtc: now.toISOString(),
+    };
+  }
+
+  const fallbackTz = 'Asia/Kolkata';
+  const formattedTime = now.toLocaleTimeString('en-US', {
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: true,
+    timeZone: fallbackTz,
+  });
+  const formattedDate = now.toLocaleDateString('en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+    timeZone: fallbackTz,
+  });
+  return {
+    formattedDateTime: `${formattedDate} at ${formattedTime}`,
+    formattedTime,
+    formattedDate,
+    timeZoneLabel: fallbackTz,
+    isoUtc: now.toISOString(),
+  };
+}
+
 function buildSystemInstruction(
   profile: IncomingProfile,
   memories: Array<{ fact: string; category: string }>,
@@ -1114,8 +1276,11 @@ function buildSystemInstruction(
   smartRoutines: IncomingSmartRoutine[] = [],
   systemPermissions: IncomingPermissionPolicy[] = [],
   screenContext?: IncomingScreenContext,
-  currentLocation?: IncomingLocationContext
+  currentLocation?: IncomingLocationContext,
+  clientTimeContext?: IncomingTimeContext,
+  recentCallLogs: IncomingCallLogEntry[] = []
 ): string {
+  const userClock = formatUserLocalClock(clientTimeContext, currentLocation);
   const assistantName = profile.assistantName?.trim() || 'Jarvis';
   const userName = profile.userName?.trim() || 'Sir';
   const addressAs = profile.addressAs?.trim() || (profile.userName?.trim() ? profile.userName.trim() : 'Sir');
@@ -1186,6 +1351,21 @@ function buildSystemInstruction(
           .map((c) => `- ${c.name} (${c.relation}): ${c.phone}`)
           .join('\n')
       : '- No saved contacts yet.';
+
+  const callLogBlock =
+    recentCallLogs.length > 0
+      ? recentCallLogs
+          .slice(0, 15)
+          .map((log) => {
+            const kind = log.callType || log.initiatedBy || 'call';
+            const dur =
+              typeof log.durationSec === 'number' && log.durationSec > 0
+                ? `, ${log.durationSec}s`
+                : '';
+            return `- ${log.contactName || log.phone} (${kind}${dur}): ${log.phone}`;
+          })
+          .join('\n')
+      : '- No call log entries synced yet.';
 
   const hasVoicePrint = Boolean(profile.ownerVoicePrint?.audioBase64);
   const settingsBlock = [
@@ -1324,7 +1504,7 @@ function buildSystemInstruction(
 
   return [
     `You are ${assistantName}, a dedicated personal AI assistant for ${userName} (preferred address: "${addressAs}").`,
-    `Current date and time: ${new Date().toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'short' })}.`,
+    `Current user local date and time: ${userClock.formattedDateTime} (Timezone: ${userClock.timeZoneLabel}). Always use this user local time or call \`get_current_time\`—never use server UTC/PST time.`,
     langRule,
     toneRule,
     brainRule,
@@ -1362,6 +1542,9 @@ function buildSystemInstruction(
     'Saved Phone Contacts:',
     contactBlock,
     '',
+    'Recent Phone Call Log (newest first):',
+    callLogBlock,
+    '',
     googleSection,
     '',
     'Tool usage guidelines:',
@@ -1379,8 +1562,10 @@ function buildSystemInstruction(
     '- Use `control_smart_device` whenever the user commands smart appliances in English, Hindi, or Hinglish (e.g. "Living room light on karo", "Bedroom AC 22 pe set karo", "Main door lock karo", "Turn off all lights", "Fan speed 75%").',
     '- Use `run_smart_routine` whenever the user says a routine trigger phrase or asks to run a scene (e.g. "Good morning Jarvis", "Movie night mode lagao", "Good night").',
     '- Use `manage_smart_routine` when the user asks to create, schedule (HH:MM), toggle, or delete an automation routine.',
-    '- Use `send_whatsapp` when the user wants to send a WhatsApp message (e.g. "Mom ko WhatsApp pe message bhejo..."). It resolves saved contact phone numbers automatically and opens WhatsApp pre-filled ready to send.',
-    '- Use `send_sms` for regular text messages/SMS to a contact or number.',
+    '- Messaging via WhatsApp, SMS, or Both (`send_whatsapp`, `send_sms`, `send_dual_message`):',
+    '  * Use `send_whatsapp` when the user wants to send a WhatsApp message (resolves Saved Contacts AND Recent Call Log entries automatically).',
+    '  * Use `send_sms` for regular text messages/SMS (on Android APK with SMS permission it sends directly, otherwise opens SMS composer).',
+    '  * Use `send_dual_message` whenever the user asks to message via BOTH WhatsApp and SMS together ("WhatsApp aur SMS dono se bhejo", "dono par message bhejo").',
     '- Use `navigate_maps` for directions or searching places on Google Maps.',
     '- Playing Songs & Music (`play_media` & `control_music`): Whenever the user asks to play any song, artist, album, or music ("Kesariya gana play karo", "Arijit Singh ke gane bajao", "Koi romantic Hindi song chalao", "Play Believer"), call `play_media` with `platform: "jarvis"` (unless they specifically named Spotify or YouTube) so the real song queue starts playing immediately inside Jarvis built-in Music Player! Use `control_music` whenever they say "Gana pause karo", "Next song", "Pichla gana lagao", "Gana band karo", or "Music player kholo".',
     '- Use `open_app` to launch any connected app (Instagram, Telegram, Google Drive, Google Photos, Google Meet, Amazon, Flipkart, Zomato, Uber, X, LinkedIn, Gmail, or user custom shortcuts), optionally passing a search query.',
@@ -1395,7 +1580,8 @@ function buildSystemInstruction(
     '- Create/manage tasks & notes with `create_task`, `complete_task`, `delete_task`, `save_note`, `delete_note`.',
     '- Use `set_app_control` to switch light/dark theme or open chat, voice, music, vision, location, home, apps, calls, google, workspace, memory, or permissions view if requested.',
     '- Current GPS Location (`get_current_location`): Whenever the user asks where they are ("Mai kahan hoon?", "Where am I?", "Meri current location batao", "Mera address kya hai?") or asks for nearby hospitals/ATMs/petrol pumps/restaurants, ALWAYS call `get_current_location` (`refresh: true`) and answer clearly using the Live User GPS Location details (street, area, city, state, pincode, accuracy). Never fabricate or guess an address when GPS coordinates are unavailable.',
-    '- Use `place_call` when the user asks to call someone (e.g. "Mom ko call lagao", "Call Rahul", "Dial 9876543210"). If the contact name is not in Saved Phone Contacts and no number was given, politely ask them for the phone number or to save it in Calls.',
+    '- Current Time & Date (`get_current_time`): Whenever the user asks for the current time, date, or day ("Time kya hua hai?", "Abhi kitne baje hain?", "What time is it?", "Aaj kya date hai?"), ALWAYS call `get_current_time` so you give the exact up-to-the-second local time on their phone.',
+    '- Calling from Call Log & Contacts (`place_call`): Whenever the user asks to call someone ("Mom ko call lagao", "Call Rahul", "Last call pe wapas call lagao", "Missed call ko call karo", "Call log se Rahul ko phone lagao"), call `place_call` immediately. It resolves Saved Contacts AND Recent Phone Call Log entries (including "last call" / "last missed call") and places the call directly on Android APK.',
     '- Use `schedule_calendar_event`, `send_email`, or `create_google_task` when the user asks to schedule a Google Calendar event, send a Gmail message, or add a Google Task (the app will ask the user to review and confirm before saving or sending).',
     '- Be honest about device limits: if a smart home device is not registered yet or needs a Home Assistant/MQTT/Webhook hub configured in the Home tab, say so clearly and offer to open the Home tab.',
     '- Use `generate_svg_image` whenever the user asks to generate, create, draw, design, or show custom artwork, illustrations, icons, logos, diagrams, charts, or SVG/PNG graphics.',
@@ -1468,6 +1654,30 @@ function isHydrogenCoolingDown(): boolean {
 
 function markHydrogenCooldown(durationMs = 15 * 60 * 1000): void {
   hydrogenCooldownUntil = Math.max(hydrogenCooldownUntil, Date.now() + durationMs);
+}
+
+let googleSearchCooldownUntil = 0;
+
+function isGoogleSearchCoolingDown(): boolean {
+  return Date.now() < googleSearchCooldownUntil;
+}
+
+function markGoogleSearchCooldown(durationMs = 15 * 60 * 1000): void {
+  googleSearchCooldownUntil = Math.max(googleSearchCooldownUntil, Date.now() + durationMs);
+}
+
+function isSearchGroundingError(err: unknown): boolean {
+  const raw = (err instanceof Error ? err.message : String(err)).toLowerCase();
+  return (
+    isQuotaOrRateLimitError(err) ||
+    raw.includes('permission_denied') ||
+    raw.includes('403') ||
+    raw.includes('invalid_argument') ||
+    raw.includes('grounding') ||
+    raw.includes('google_search') ||
+    raw.includes('google search') ||
+    raw.includes('search tool')
+  );
 }
 
 type GenerateContentParams = Parameters<GoogleGenAI['models']['generateContent']>[0];
@@ -1940,16 +2150,199 @@ function toProxiedWikimediaUrl(rawUrl: string): string | null {
   }
 }
 
-async function searchVerifiedPhotos(
-  rawQuery: string,
-  rawLimit = 4
-): Promise<VerifiedPhotoResult[]> {
-  const query = rawQuery.trim().slice(0, 160);
-  if (!query) return [];
-  const limit = Math.max(1, Math.min(4, Math.round(Number(rawLimit) || 4)));
+const PHOTO_FILLER_WORDS = new Set([
+  'kio', 'koi', 'ek', 'kuch', 'acchi', 'achhi', 'achchhi', 'accha', 'achha',
+  'sundar', 'pyari', 'pyaari', 'khubsurat', 'khoobsurat', 'badhiya', 'badiya',
+  'mast', 'si', 'sa', 'wali', 'wala', 'wale', 'ka', 'ki', 'ke', 'ko', 'se',
+  'me', 'mein', 'pe', 'par', 'photo', 'photos', 'pic', 'pics', 'picture',
+  'pictures', 'tasveer', 'tasvir', 'image', 'images', 'img', 'dikhao', 'dikha',
+  'dikhaye', 'dikhaiye', 'bhejo', 'bhej', 'chahiye', 'lao', 'laao', 'de', 'do',
+  'please', 'pls', 'yaar', 'bro', 'sir', 'jarvis', 'show', 'find', 'search',
+  'give', 'send', 'nice', 'good', 'beautiful', 'cool', 'best', 'cute',
+  'awesome', 'amazing', 'pretty', 'some', 'any', 'a', 'an', 'the', 'of',
+  'for', 'with', 'mujhe', 'mujhko', 'hume', 'humko', 'my',
+]);
 
+const HINGLISH_PHOTO_SUBJECT_MAP: Record<string, string> = {
+  phool: 'flower',
+  ful: 'flower',
+  gulab: 'rose flower',
+  kamal: 'lotus flower',
+  pahad: 'Himalayas mountain',
+  pahaad: 'Himalayas mountain',
+  parvat: 'Himalayas mountain',
+  samundar: 'ocean beach',
+  samudra: 'ocean beach',
+  suraj: 'sunrise sunset',
+  surya: 'sunrise sunset',
+  chaand: 'full moon',
+  chand: 'full moon',
+  taare: 'Milky Way night sky',
+  sitare: 'Milky Way night sky',
+  billi: 'cat',
+  kutta: 'dog',
+  sher: 'lion',
+  haathi: 'elephant',
+  hathi: 'elephant',
+  mor: 'peacock',
+  barish: 'rain nature',
+  baarish: 'rain nature',
+  jungle: 'tropical forest',
+  nadi: 'river landscape',
+  gaadi: 'sports car',
+  gadi: 'sports car',
+  car: 'sports car',
+  bike: 'motorcycle',
+  aakash: 'clouds sunset sky',
+  asman: 'clouds sunset sky',
+  ped: 'tree forest',
+  titli: 'butterfly',
+  pakshi: 'bird',
+  chidiya: 'bird',
+  barf: 'snowy mountains',
+  jharna: 'waterfall',
+  mandir: 'ancient temple India',
+  masjid: 'mosque architecture',
+  duniya: 'Earth from space',
+};
+
+const SCENIC_PHOTO_PRESETS = [
+  'Moraine Lake Banff mountains',
+  'Aurora Borealis night sky',
+  'Taj Mahal sunrise Agra',
+  'Himalayas mountain sunrise',
+  'Mount Fuji Japan sunset',
+  'Maldives turquoise ocean beach',
+];
+
+function stripFillerPhotoQuery(rawQuery: string): {
+  cleaned: string;
+  translated: string;
+  isGenericRequest: boolean;
+} {
+  const tokens = rawQuery
+    .toLowerCase()
+    .replace(/[?!.,;:'"()\[\]{}]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const meaningful = tokens.filter((t) => !PHOTO_FILLER_WORDS.has(t));
+  if (meaningful.length === 0) {
+    return { cleaned: '', translated: '', isGenericRequest: true };
+  }
+  const cleaned = meaningful.join(' ');
+  const translated = meaningful
+    .map((t) => HINGLISH_PHOTO_SUBJECT_MAP[t] || t)
+    .join(' ');
+  return { cleaned, translated, isGenericRequest: false };
+}
+
+async function resolvePhotoQueryCandidates(rawQuery: string): Promise<{
+  displayQuery: string;
+  candidates: string[];
+}> {
+  const trimmed = rawQuery.trim().slice(0, 160);
+  const { cleaned, translated, isGenericRequest } = stripFillerPhotoQuery(trimmed);
+
+  const baseCandidates: string[] = [];
+  if (translated) baseCandidates.push(translated);
+  if (cleaned && cleaned !== translated) baseCandidates.push(cleaned);
+  if (!isGenericRequest && trimmed && trimmed.toLowerCase() !== cleaned) {
+    baseCandidates.push(trimmed);
+  }
+
+  const hasNonAscii = /[^\x20-\x7E]/.test(trimmed);
+  const looksHinglishOrVague =
+    isGenericRequest ||
+    hasNonAscii ||
+    cleaned !== trimmed.toLowerCase() ||
+    translated !== cleaned;
+
+  if (process.env.GEMINI_API_KEY && looksHinglishOrVague) {
+    try {
+      const ai = getAiClient();
+      const response = await Promise.race([
+        ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: [
+                    `Convert this user photo request into clean English Wikipedia/Wikimedia Commons search queries: "${trimmed}".`,
+                    '- If the request asks vaguely for "any good/nice photo" (e.g., "koi acchi si photo dikhao", "show me a nice pic") without naming a subject, pick a famous photogenic real-world nature/landmark subject (like "Moraine Lake Banff", "Aurora Borealis", "Taj Mahal sunrise", or "Himalayas mountains").',
+                    '- Keep queries short (2-5 words) so Wikipedia/Wikimedia finds real photographs.',
+                    '- Return JSON with displayLabel (short title) and queries (array of 1-3 English search terms).',
+                  ].join('\n'),
+                },
+              ],
+            },
+          ],
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                displayLabel: { type: Type.STRING },
+                queries: {
+                  type: Type.ARRAY,
+                  items: { type: Type.STRING },
+                },
+              },
+              required: ['displayLabel', 'queries'],
+            },
+          },
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('Photo query AI timeout')), 3500)
+        ),
+      ]);
+
+      const parsed = JSON.parse((response.text || '{}').trim()) as {
+        displayLabel?: string;
+        queries?: string[];
+      };
+      const aiQueries = Array.isArray(parsed.queries)
+        ? parsed.queries
+            .map((q) => String(q || '').trim())
+            .filter((q) => q.length >= 2)
+            .slice(0, 3)
+        : [];
+      if (aiQueries.length > 0) {
+        const merged = Array.from(new Set([...aiQueries, ...baseCandidates]));
+        return {
+          displayQuery:
+            String(parsed.displayLabel || aiQueries[0]).trim() || aiQueries[0],
+          candidates: merged,
+        };
+      }
+    } catch {
+      // Fall back to deterministic translation / scenic presets below
+    }
+  }
+
+  if (baseCandidates.length > 0) {
+    return {
+      displayQuery: translated || cleaned || trimmed,
+      candidates: Array.from(new Set(baseCandidates)),
+    };
+  }
+
+  const preset =
+    SCENIC_PHOTO_PRESETS[Math.floor(Math.random() * SCENIC_PHOTO_PRESETS.length)];
+  return {
+    displayQuery: preset,
+    candidates: [preset, 'Aurora Borealis', 'Taj Mahal'],
+  };
+}
+
+async function searchWikimediaSingleQuery(
+  query: string,
+  limit: number,
+  seenUrls: Set<string>
+): Promise<VerifiedPhotoResult[]> {
   const results: VerifiedPhotoResult[] = [];
-  const seenUrls = new Set<string>();
 
   try {
     const wikiUrl =
@@ -2005,7 +2398,7 @@ async function searchVerifiedPhotos(
         seenUrls.add(thumbSrc);
 
         results.push({
-          id: `wiki_${page.pageid || results.length}`,
+          id: `wiki_${page.pageid || results.length}_${seenUrls.size}`,
           title: String(page.title || query).slice(0, 100),
           description: page.extract ? String(page.extract).slice(0, 220) : undefined,
           imageUrl: proxied,
@@ -2105,7 +2498,7 @@ async function searchVerifiedPhotos(
           const rawLicense = info.extmetadata?.LicenseShortName?.value;
 
           results.push({
-            id: `commons_${page.pageid || results.length}`,
+            id: `commons_${page.pageid || results.length}_${seenUrls.size}`,
             title: cleanTitle,
             description: rawDesc ? stripHtmlTags(rawDesc).slice(0, 220) : undefined,
             imageUrl: proxied,
@@ -2126,6 +2519,46 @@ async function searchVerifiedPhotos(
   }
 
   return results;
+}
+
+async function searchVerifiedPhotosWithMeta(
+  rawQuery: string,
+  rawLimit = 4
+): Promise<{ photos: VerifiedPhotoResult[]; resolvedQuery: string }> {
+  const query = rawQuery.trim().slice(0, 160);
+  if (!query) return { photos: [], resolvedQuery: '' };
+  const limit = Math.max(1, Math.min(4, Math.round(Number(rawLimit) || 4)));
+
+  const { displayQuery, candidates } = await resolvePhotoQueryCandidates(query);
+  const combined: VerifiedPhotoResult[] = [];
+  const seenUrls = new Set<string>();
+  let usedQuery = displayQuery;
+
+  for (const candidate of candidates) {
+    if (combined.length >= limit) break;
+    const batch = await searchWikimediaSingleQuery(
+      candidate,
+      limit - combined.length,
+      seenUrls
+    );
+    if (batch.length > 0 && combined.length === 0) {
+      usedQuery = candidate;
+    }
+    combined.push(...batch);
+  }
+
+  return {
+    photos: combined.slice(0, limit),
+    resolvedQuery: usedQuery || displayQuery || query,
+  };
+}
+
+async function searchVerifiedPhotos(
+  rawQuery: string,
+  rawLimit = 4
+): Promise<VerifiedPhotoResult[]> {
+  const { photos } = await searchVerifiedPhotosWithMeta(rawQuery, rawLimit);
+  return photos;
 }
 
 interface MusicTrackSearchItem {
@@ -2428,20 +2861,73 @@ async function composeAndSingSong(
   };
 }
 
+function parseAllowedOrigins(): Set<string> {
+  const origins = new Set<string>([
+    'capacitor://localhost',
+    'ionic://localhost',
+    'http://localhost',
+    'https://localhost',
+  ]);
+  const addUrlOrigin = (raw?: string) => {
+    const trimmed = (raw || '').trim();
+    if (!trimmed) return;
+    try {
+      const u = new URL(trimmed);
+      origins.add(u.origin);
+    } catch {
+      origins.add(trimmed.replace(/\/+$/, ''));
+    }
+  };
+  addUrlOrigin(process.env.APP_URL);
+  const extra = (process.env.ALLOWED_ORIGINS || '').split(',');
+  for (const item of extra) {
+    addUrlOrigin(item);
+  }
+  return origins;
+}
+
+const STATIC_ALLOWED_ORIGINS = parseAllowedOrigins();
+
+function isAllowedCorsOrigin(origin?: string, requestHost?: string): boolean {
+  if (!origin) return false;
+  if (STATIC_ALLOWED_ORIGINS.has(origin)) return true;
+  if (/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(origin)) return true;
+  if (/^https:\/\/ais-(dev|pre)-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/i.test(origin)) {
+    return true;
+  }
+  if (requestHost) {
+    try {
+      const parsed = new URL(origin);
+      if (parsed.host.toLowerCase() === requestHost.toLowerCase()) {
+        return true;
+      }
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+
   app.use((req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+
     const origin = req.headers.origin;
-    if (
-      origin &&
-      (origin === 'capacitor://localhost' ||
-        origin === 'http://localhost' ||
-        origin === 'https://localhost' ||
-        /^https?:\/\/localhost(:\d+)?$/i.test(origin))
-    ) {
+    const hostHeader = String(req.headers['x-forwarded-host'] || req.headers.host || '');
+    if (origin && isAllowedCorsOrigin(origin, hostHeader)) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
       res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
-      res.setHeader('Access-Control-Allow-Headers', 'Content-Type,Authorization');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type,Authorization,X-Requested-With'
+      );
+      res.setHeader('Access-Control-Max-Age', '86400');
     }
     if (req.method === 'OPTIONS') {
       res.status(204).end();
@@ -2449,13 +2935,80 @@ async function startServer() {
     }
     next();
   });
+
   app.use(express.json({ limit: '15mb' }));
 
+  const RATE_LIMIT_WINDOW_MS = 60_000;
+  const RATE_LIMIT_MAX = Math.max(
+    10,
+    Number(process.env.RATE_LIMIT_PER_MIN) || 60
+  );
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+
+  const aiRateLimiter: express.RequestHandler = (req, res, next) => {
+    const ip = req.ip || req.socket.remoteAddress || 'unknown';
+    const now = Date.now();
+    if (rateBuckets.size > 2000) {
+      for (const [k, v] of rateBuckets) {
+        if (v.resetAt <= now) rateBuckets.delete(k);
+      }
+    }
+    const existing = rateBuckets.get(ip);
+    if (!existing || existing.resetAt <= now) {
+      rateBuckets.set(ip, { count: 1, resetAt: now + RATE_LIMIT_WINDOW_MS });
+      next();
+      return;
+    }
+    if (existing.count >= RATE_LIMIT_MAX) {
+      res.status(429).json({
+        error: 'Too many AI requests right now. Please wait a few seconds and try again.',
+      });
+      return;
+    }
+    existing.count += 1;
+    next();
+  };
+
+  app.use(
+    [
+      '/api/chat',
+      '/api/transcribe',
+      '/api/tts',
+      '/api/sing',
+      '/api/vision/analyze',
+      '/api/image/svg',
+    ],
+    aiRateLimiter
+  );
+
+  const buildHealthPayload = () => {
+    const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
+    return {
+      ok: true,
+      status: 'healthy',
+      service: 'jarvis-ai-backend',
+      uptimeSec: Math.round(process.uptime()),
+      geminiConfigured,
+      liveVoiceEnabled: geminiConfigured,
+      languages: ['hindi', 'english', 'hinglish'],
+      timestamp: new Date().toISOString(),
+    };
+  };
+
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json(buildHealthPayload());
+  });
+
+  app.get('/healthz', (_req, res) => {
+    res.json(buildHealthPayload());
   });
 
   app.post('/api/chat', async (req, res) => {
+    if (!req.body || !Array.isArray(req.body.messages)) {
+      res.status(400).json({ error: 'messages array is required.' });
+      return;
+    }
+
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
@@ -2487,6 +3040,8 @@ async function startServer() {
         googleWorkspace,
         screenContext,
         currentLocation,
+        clientTimeContext,
+        recentCallLogs = [],
         liveScreenFrameBase64,
         useWebSearch = true,
         thinkingMode = 'smart',
@@ -2504,6 +3059,8 @@ async function startServer() {
         googleWorkspace?: IncomingWorkspaceContext;
         screenContext?: IncomingScreenContext;
         currentLocation?: IncomingLocationContext;
+        clientTimeContext?: IncomingTimeContext;
+        recentCallLogs?: IncomingCallLogEntry[];
         liveScreenFrameBase64?: string;
         useWebSearch: boolean;
         thinkingMode: 'fast' | 'smart' | 'deep';
@@ -2523,7 +3080,9 @@ async function startServer() {
         smartRoutines,
         systemPermissions,
         screenContext,
-        currentLocation
+        currentLocation,
+        clientTimeContext,
+        recentCallLogs
       );
 
       const recentMessages = messages.slice(-24);
@@ -2584,10 +3143,6 @@ async function startServer() {
         };
       });
 
-      const tools = useWebSearch
-        ? [{ googleSearch: {} }, { functionDeclarations: toolDeclarations }]
-        : [{ functionDeclarations: toolDeclarations }];
-
       const thinkingLevel =
         thinkingMode === 'deep'
           ? ThinkingLevel.XHIGH
@@ -2595,19 +3150,28 @@ async function startServer() {
             ? ThinkingLevel.LOW
             : ThinkingLevel.HIGH;
 
-      const config = {
+      const buildStepConfig = (
+        modelToUse: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite',
+        withSearch: boolean
+      ) => ({
         systemInstruction,
         thinkingConfig: {
-          thinkingLevel,
+          thinkingLevel:
+            modelToUse === 'gemini-3.1-flash-lite' && thinkingLevel === ThinkingLevel.XHIGH
+              ? ThinkingLevel.HIGH
+              : thinkingLevel,
         },
-        tools,
-        ...(useWebSearch
+        tools: withSearch
+          ? [{ googleSearch: {} }, { functionDeclarations: toolDeclarations }]
+          : [{ functionDeclarations: toolDeclarations }],
+        ...(withSearch
           ? { toolConfig: { includeServerSideToolInvocations: true } }
           : {}),
-      };
+      });
 
       const seenSources = new Map<string, { uri: string; title: string }>();
 
+      let effectiveUseWebSearch = Boolean(useWebSearch) && !isGoogleSearchCoolingDown();
       let chatModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite' =
         isHydrogenCoolingDown() ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
 
@@ -2621,18 +3185,14 @@ async function startServer() {
         }> = [];
 
         let emittedAnyText = false;
-        const runStepStream = async (modelToUse: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite') => {
-          const stepConfig =
-            modelToUse === 'gemini-3.1-flash-lite' && thinkingLevel === ThinkingLevel.XHIGH
-              ? {
-                  ...config,
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
-                }
-              : config;
+        const runStepStream = async (
+          modelToUse: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite',
+          withSearch: boolean
+        ) => {
           const stream = await ai.models.generateContentStream({
             model: modelToUse,
             contents,
-            config: stepConfig,
+            config: buildStepConfig(modelToUse, withSearch),
           });
 
           for await (const chunk of stream) {
@@ -2672,26 +3232,49 @@ async function startServer() {
         };
 
         try {
-          await runStepStream(chatModel);
+          await runStepStream(chatModel, effectiveUseWebSearch);
         } catch (stepErr) {
-          if (
-            chatModel === 'gemini-4-hydrogen' &&
-            isQuotaOrRateLimitError(stepErr)
-          ) {
-            markHydrogenCooldown();
-          }
+          let activeErr: unknown = stepErr;
+          let recoveredWithoutSearch = false;
+
           if (
             !emittedAnyText &&
             !clientAborted &&
-            chatModel === 'gemini-4-hydrogen' &&
-            isTransientGeminiError(stepErr)
+            effectiveUseWebSearch &&
+            isSearchGroundingError(stepErr)
           ) {
             modelParts.length = 0;
             pendingFunctionCalls.length = 0;
-            chatModel = 'gemini-3.1-flash-lite';
-            await runStepStream(chatModel);
-          } else {
-            throw stepErr;
+            effectiveUseWebSearch = false;
+            try {
+              await runStepStream(chatModel, false);
+              markGoogleSearchCooldown();
+              recoveredWithoutSearch = true;
+            } catch (retryWithoutSearchErr) {
+              activeErr = retryWithoutSearchErr;
+            }
+          }
+
+          if (!recoveredWithoutSearch) {
+            if (
+              chatModel === 'gemini-4-hydrogen' &&
+              isQuotaOrRateLimitError(activeErr)
+            ) {
+              markHydrogenCooldown();
+            }
+            if (
+              !emittedAnyText &&
+              !clientAborted &&
+              chatModel === 'gemini-4-hydrogen' &&
+              isTransientGeminiError(activeErr)
+            ) {
+              modelParts.length = 0;
+              pendingFunctionCalls.length = 0;
+              chatModel = 'gemini-3.1-flash-lite';
+              await runStepStream(chatModel, effectiveUseWebSearch);
+            } else {
+              throw activeErr;
+            }
           }
         }
 
@@ -2741,17 +3324,20 @@ async function startServer() {
               const query = String(call.args.query || '').trim();
               const limit =
                 typeof call.args.limit === 'number' ? call.args.limit : 4;
-              const photos = await searchVerifiedPhotos(query, limit);
+              const { photos, resolvedQuery } = await searchVerifiedPhotosWithMeta(
+                query,
+                limit
+              );
               emittedArgs = {
                 ...call.args,
-                query,
+                query: resolvedQuery || query,
                 photos,
               };
               toolResult =
                 photos.length > 0
                   ? {
                       status: 'ok',
-                      message: `Displayed ${photos.length} verified photo(s) for "${query}" directly in chat (${photos.map((p) => p.title).join(', ')}).`,
+                      message: `Displayed ${photos.length} verified photo(s) for "${resolvedQuery || query}" directly in chat (${photos.map((p) => p.title).join(', ')}).`,
                     }
                   : {
                       status: 'empty',
@@ -2840,7 +3426,12 @@ async function startServer() {
           } else if (call.name === 'send_sms') {
             toolResult = {
               status: 'ok',
-              message: `Prepared SMS to "${String(call.args.target || '')}" and triggered native Messages app.`,
+              message: `Dispatched SMS to "${String(call.args.target || '')}".`,
+            };
+          } else if (call.name === 'send_dual_message') {
+            toolResult = {
+              status: 'ok',
+              message: `Dispatched message via BOTH WhatsApp and SMS to "${String(call.args.target || '')}".`,
             };
           } else if (call.name === 'navigate_maps') {
             toolResult = {
@@ -3022,6 +3613,18 @@ async function startServer() {
             toolResult = {
               status: 'ok',
               message: `Deleted ${scope} ${mediaType} items${query ? ` matching "${query}"` : ''} from Jarvis.`,
+            };
+          } else if (call.name === 'get_current_time') {
+            const clock = formatUserLocalClock(clientTimeContext, currentLocation);
+            emittedArgs = {
+              ...call.args,
+              formattedTime: clock.formattedTime,
+              formattedDate: clock.formattedDate,
+              timeZone: clock.timeZoneLabel,
+            };
+            toolResult = {
+              status: 'ok',
+              message: `Current local time is ${clock.formattedTime} on ${clock.formattedDate} (Timezone: ${clock.timeZoneLabel}).`,
             };
           }
 
@@ -5238,8 +5841,11 @@ async function startServer() {
         res.status(400).json({ error: 'Search query is required to fetch photos.' });
         return;
       }
-      const photos = await searchVerifiedPhotos(query, limit);
-      res.json({ query: query.trim(), photos });
+      const { photos, resolvedQuery } = await searchVerifiedPhotosWithMeta(
+        query,
+        limit
+      );
+      res.json({ query: query.trim(), resolvedQuery, photos });
     } catch (err) {
       console.error('Photo search API error:', err);
       res.status(500).json({ error: formatErrorMessage(err) });
@@ -5346,10 +5952,22 @@ async function startServer() {
   });
 
   const server = http.createServer(app);
-  const wss = new WebSocketServer({ noServer: true });
+  const wss = new WebSocketServer({
+    noServer: true,
+    maxPayload: 4 * 1024 * 1024,
+  });
 
   server.on('upgrade', (request, socket, head) => {
     if (request.url?.startsWith('/live')) {
+      const origin = request.headers.origin;
+      const hostHeader = String(
+        request.headers['x-forwarded-host'] || request.headers.host || ''
+      );
+      if (origin && !isAllowedCorsOrigin(origin, hostHeader)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit('connection', ws, request);
       });
@@ -5373,6 +5991,8 @@ async function startServer() {
       ownerPitchHz?: number;
     } = { enabled: false };
     let voiceTurnQueue: Promise<void> = Promise.resolve();
+    let liveClientTimeContext: IncomingTimeContext | undefined;
+    let liveCurrentLocation: IncomingLocationContext | undefined;
 
     const sendJson = (payload: Record<string, unknown>) => {
       if (clientWs.readyState === WebSocket.OPEN) {
@@ -5421,6 +6041,8 @@ async function startServer() {
           googleWorkspace?: IncomingWorkspaceContext;
           screenContext?: IncomingScreenContext;
           currentLocation?: IncomingLocationContext;
+          clientTimeContext?: IncomingTimeContext;
+          recentCallLogs?: IncomingCallLogEntry[];
         };
 
         if (msg.type === 'ping') {
@@ -5439,6 +6061,8 @@ async function startServer() {
             if (msg.voiceLock) {
               voiceLockConfig = msg.voiceLock;
             }
+            liveClientTimeContext = msg.clientTimeContext;
+            liveCurrentLocation = msg.currentLocation;
             const ai = getLiveAiClient();
             const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
             const voiceName = allowedVoices.includes(msg.profile?.voiceName || '')
@@ -5458,7 +6082,9 @@ async function startServer() {
               msg.smartRoutines || [],
               msg.systemPermissions || [],
               msg.screenContext,
-              msg.currentLocation
+              msg.currentLocation,
+              msg.clientTimeContext,
+              msg.recentCallLogs || []
             );
 
             const connectLiveModel = async (liveModel: 'gemini-4-live' | 'gemini-3.8-live') => {
@@ -5511,6 +6137,33 @@ async function startServer() {
                     if (message.toolCall?.functionCalls?.length) {
                       const responses = message.toolCall.functionCalls.map((call) => {
                         const args = (call.args as Record<string, unknown>) || {};
+                        if (call.name === 'get_current_time') {
+                          const clock = formatUserLocalClock(
+                            liveClientTimeContext,
+                            liveCurrentLocation
+                          );
+                          sendJson({
+                            type: 'tool_call',
+                            name: call.name,
+                            args: {
+                              ...args,
+                              formattedTime: clock.formattedTime,
+                              formattedDate: clock.formattedDate,
+                              timeZone: clock.timeZoneLabel,
+                            },
+                          });
+                          return {
+                            id: call.id,
+                            name: call.name,
+                            response: {
+                              result: `Current local time: ${clock.formattedDateTime} (${clock.timeZoneLabel}).`,
+                              localTime: clock.formattedTime,
+                              localDate: clock.formattedDate,
+                              localDateTime: clock.formattedDateTime,
+                              timeZone: clock.timeZoneLabel,
+                            },
+                          };
+                        }
                         sendJson({
                           type: 'tool_call',
                           name: call.name,
@@ -5708,6 +6361,27 @@ async function startServer() {
     });
   });
 
+  app.use('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API endpoint not found.' });
+  });
+
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      _next: express.NextFunction
+    ) => {
+      if (res.headersSent) return;
+      if (err instanceof SyntaxError && 'body' in err) {
+        res.status(400).json({ error: 'Invalid JSON request body.' });
+        return;
+      }
+      console.error('Unhandled server error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  );
+
   if (!IS_PROD) {
     const vite = await createViteServer({
       server: {
@@ -5720,15 +6394,40 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
-    app.use(express.static(distPath));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
+    const indexHtmlPath = path.join(distPath, 'index.html');
+    if (fs.existsSync(indexHtmlPath)) {
+      app.use(express.static(distPath));
+      app.get('*', (_req, res) => {
+        res.sendFile(indexHtmlPath);
+      });
+    } else {
+      app.get('/', (_req, res) => {
+        res.json(buildHealthPayload());
+      });
+    }
   }
 
   server.listen(PORT, '0.0.0.0', () => {
     console.log(`Jarvis Personal AI server running on http://0.0.0.0:${PORT}`);
   });
+
+  const gracefulShutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down Jarvis server cleanly...`);
+    for (const client of wss.clients) {
+      try {
+        client.close(1001, 'Server restarting');
+      } catch {
+        // Ignore close error
+      }
+    }
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 5000).unref();
+  };
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }
 
 startServer().catch((err) => {

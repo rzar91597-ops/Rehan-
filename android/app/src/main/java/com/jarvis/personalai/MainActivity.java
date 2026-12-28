@@ -21,10 +21,39 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        registerPlugin(JarvisBackgroundPlugin.class);
+        registerPlugin(JarvisPhonePlugin.class);
         super.onCreate(savedInstanceState);
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         configureHolographicSystemBars();
         requestCorePermissionsIfNeeded();
+    }
+
+    @Override
+    public void onPause() {
+        super.onPause();
+        keepWebViewAliveIfBackgroundEnabled();
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        keepWebViewAliveIfBackgroundEnabled();
+    }
+
+    private void keepWebViewAliveIfBackgroundEnabled() {
+        boolean bgActive =
+            JarvisBackgroundService.isRunning() ||
+            JarvisBackgroundService.isBackgroundEnabledPref(this);
+        if (!bgActive || getBridge() == null || getBridge().getWebView() == null) {
+            return;
+        }
+        try {
+            getBridge().getWebView().onResume();
+            getBridge().getWebView().resumeTimers();
+        } catch (Exception ignored) {
+            // Ignore WebView resume failures on older OEM ROMs
+        }
     }
 
     private void configureHolographicSystemBars() {

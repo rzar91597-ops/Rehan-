@@ -113,3 +113,51 @@ export function installCapacitorFetchProxy(): void {
     // Fallback handled directly by apiFetch(...) callers
   }
 }
+
+export interface ClientTimeContext {
+  timeZone: string;
+  utcOffsetMinutes: number;
+  localDateTime: string;
+  localTime: string;
+  localDate: string;
+  isoNow: string;
+}
+
+export function getClientTimeContext(): ClientTimeContext {
+  const now = new Date();
+  let timeZone = 'Asia/Kolkata';
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (resolved && resolved.trim()) {
+      timeZone = resolved.trim();
+    }
+  } catch {
+    // Fallback handled below
+  }
+  const utcOffsetMinutes = -now.getTimezoneOffset();
+  return {
+    timeZone,
+    utcOffsetMinutes,
+    localDateTime: now.toLocaleString('en-US', {
+      dateStyle: 'full',
+      timeStyle: 'medium',
+      timeZone,
+    }),
+    localTime: now.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: true,
+      timeZone,
+    }),
+    localDate: now.toLocaleDateString('en-US', {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+      timeZone,
+    }),
+    isoNow: now.toISOString(),
+  };
+}
+

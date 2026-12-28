@@ -1,4 +1,5 @@
 import type {
+  CallLogItem,
   ConnectedAppConfig,
   ContactItem,
 } from '../types/assistant';
@@ -246,34 +247,127 @@ export function resolveContactByTarget(
   target: string,
   contacts: ContactItem[]
 ): { name: string; phone: string } | null {
+  return resolveRecipientTarget(target, contacts, []);
+}
+
+export function resolveRecipientTarget(
+  target: string,
+  contacts: ContactItem[],
+  callLogs: CallLogItem[] = []
+): { name: string; phone: string; matchedFrom?: 'contact' | 'call_log' | 'number' } | null {
   const cleanTarget = target.trim();
   if (!cleanTarget) return null;
   const lower = cleanTarget.toLowerCase();
   const targetDigits = cleanTarget.replace(/\D/g, '');
 
-  const exactMatch = contacts.find(
+  if (callLogs.length > 0) {
+    if (
+      /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(missed)\b|\bmissed\s*call\b/i.test(
+        lower
+      )
+    ) {
+      const missed = callLogs.find((l) => l.callType === 'missed');
+      if (missed?.phone) {
+        return {
+          name: missed.contactName || missed.phone,
+          phone: missed.phone,
+          matchedFrom: 'call_log',
+        };
+      }
+    }
+    if (
+      /\b(last|latest|recent|aakhri|akhiri|pichh?li|pichla)\b.*\b(incoming)\b/i.test(
+        lower
+      )
+    ) {
+      const incoming = callLogs.find((l) => l.callType === 'incoming');
+      if (incoming?.phone) {
+        return {
+          name: incoming.contactName || incoming.phone,
+          phone: incoming.phone,
+          matchedFrom: 'call_log',
+        };
+      }
+    }
+    if (
+      /^(last\s*call|last\s*number|recent\s*call|aakhri\s*call|akhiri\s*call|pichli\s*call|pichla\s*call|last\s*caller|recent\s*caller|redial|call\s*back)$/i.test(
+        lower
+      ) ||
+      /\b(last|aakhri|akhiri|pichh?li|pichla)\b.*\b(call|number|caller)\b/i.test(lower)
+    ) {
+      const latest = callLogs[0];
+      if (latest?.phone) {
+        return {
+          name: latest.contactName || latest.phone,
+          phone: latest.phone,
+          matchedFrom: 'call_log',
+        };
+      }
+    }
+  }
+
+  const exactContact = contacts.find(
     (c) =>
       c.name.toLowerCase() === lower ||
       c.relation.toLowerCase() === lower ||
       (targetDigits.length >= 6 &&
         c.phone.replace(/\D/g, '').endsWith(targetDigits))
   );
-  if (exactMatch) {
-    return { name: exactMatch.name, phone: exactMatch.phone };
+  if (exactContact) {
+    return {
+      name: exactContact.name,
+      phone: exactContact.phone,
+      matchedFrom: 'contact',
+    };
   }
 
-  const partialMatch = contacts.find(
+  const exactCallLog = callLogs.find(
+    (l) =>
+      l.contactName.toLowerCase() === lower ||
+      (targetDigits.length >= 6 &&
+        l.phone.replace(/\D/g, '').endsWith(targetDigits))
+  );
+  if (exactCallLog) {
+    return {
+      name: exactCallLog.contactName || exactCallLog.phone,
+      phone: exactCallLog.phone,
+      matchedFrom: 'call_log',
+    };
+  }
+
+  const partialContact = contacts.find(
     (c) =>
       c.name.toLowerCase().includes(lower) ||
       lower.includes(c.name.toLowerCase()) ||
       (c.relation && c.relation.toLowerCase().includes(lower))
   );
-  if (partialMatch) {
-    return { name: partialMatch.name, phone: partialMatch.phone };
+  if (partialContact) {
+    return {
+      name: partialContact.name,
+      phone: partialContact.phone,
+      matchedFrom: 'contact',
+    };
+  }
+
+  const partialCallLog = callLogs.find(
+    (l) =>
+      l.contactName.toLowerCase().includes(lower) ||
+      (l.contactName.length >= 2 && lower.includes(l.contactName.toLowerCase()))
+  );
+  if (partialCallLog) {
+    return {
+      name: partialCallLog.contactName || partialCallLog.phone,
+      phone: partialCallLog.phone,
+      matchedFrom: 'call_log',
+    };
   }
 
   if (targetDigits.length >= 4) {
-    return { name: cleanTarget, phone: sanitizeDigits(cleanTarget) };
+    return {
+      name: cleanTarget,
+      phone: sanitizeDigits(cleanTarget),
+      matchedFrom: 'number',
+    };
   }
   return null;
 }

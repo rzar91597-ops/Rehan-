@@ -206,6 +206,18 @@ export function MemoryPersonaView({
 
               <label className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-50 dark:bg-[#070B11] border border-zinc-200 dark:border-zinc-800 cursor-pointer">
                 <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                  Background Execution (Screen Off / Minimized)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={profile.backgroundMode !== false}
+                  onChange={(e) => updateField('backgroundMode', e.target.checked)}
+                  className="accent-sky-600 w-4 h-4"
+                />
+              </label>
+
+              <label className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-50 dark:bg-[#070B11] border border-zinc-200 dark:border-zinc-800 cursor-pointer">
+                <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
                   Lock-Screen Audio & Controls
                 </span>
                 <input

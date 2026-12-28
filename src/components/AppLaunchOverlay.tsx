@@ -129,6 +129,17 @@ export function AppLaunchOverlay({ launch, onClose }: AppLaunchOverlayProps) {
             </a>
           )}
 
+          {launch.secondaryUrl && launch.secondaryLabel && (
+            <a
+              href={launch.secondaryUrl}
+              onClick={onClose}
+              className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-sky-500/35 bg-sky-600/10 hover:bg-sky-600/20 text-sky-700 dark:text-sky-300 text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>{launch.secondaryLabel}</span>
+            </a>
+          )}
+
           {launch.shareText && (
             <button
               type="button"

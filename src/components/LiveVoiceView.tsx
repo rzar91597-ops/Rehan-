@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  BatteryCharging,
   Bell,
   CheckCircle2,
+  Layers,
   Lock,
   Mic,
   MicOff,
@@ -18,6 +20,10 @@ import {
   Video,
   VideoOff,
 } from 'lucide-react';
+import {
+  getBackgroundServiceStatus,
+  requestBatteryOptimizationExemption,
+} from '../lib/backgroundMode';
 import { PWAInstallButton } from './PWAStatus';
 import { JarvisCore } from './JarvisCore';
 import {
@@ -41,12 +47,14 @@ import { recordJarvisIncident } from '../lib/selfHeal';
 import {
   apiFetch,
   getBackendBaseUrl,
+  getClientTimeContext,
   getLiveWebSocketUrl,
   isNativeCapacitorApp,
   setBackendBaseUrl,
 } from '../lib/apiBase';
 import type { GoogleWorkspaceSnapshot } from '../lib/googleWorkspace';
 import type {
+  CallLogItem,
   ConnectedAppConfig,
   ContactItem,
   LocationSnapshot,
@@ -81,6 +89,7 @@ interface LiveVoiceViewProps {
   tasks: TaskItem[];
   notes: NoteItem[];
   contacts: ContactItem[];
+  callLogs?: CallLogItem[];
   connectedApps?: ConnectedAppConfig[];
   smartDevices?: SmartDevice[];
   smartRoutines?: SmartRoutine[];
@@ -176,6 +185,7 @@ export function LiveVoiceView({
   tasks,
   notes,
   contacts,
+  callLogs = [],
   connectedApps = [],
   smartDevices = [],
   smartRoutines = [],
@@ -201,6 +211,7 @@ export function LiveVoiceView({
   onUpdateProfile,
 }: LiveVoiceViewProps) {
   const alwaysActive = profile.alwaysActive !== false;
+  const backgroundMode = profile.backgroundMode !== false;
   const lockScreenMode = profile.lockScreenMode !== false;
 
   const [status, setStatus] = useState<
@@ -231,6 +242,13 @@ export function LiveVoiceView({
     state: 'idle' | 'testing' | 'ok' | 'fail';
     message?: string;
   }>({ state: 'idle' });
+  const [nativeBgStatus, setNativeBgStatus] = useState<{
+    ignoringBatteryOptimizations: boolean;
+    serviceRunning: boolean;
+  }>({
+    ignoringBatteryOptimizations: !isNativeCapacitorApp(),
+    serviceRunning: false,
+  });
 
   const wsRef = useRef<WebSocket | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
@@ -258,6 +276,7 @@ export function LiveVoiceView({
   const tasksRef = useRef(tasks);
   const notesRef = useRef(notes);
   const contactsRef = useRef(contacts);
+  const callLogsRef = useRef(callLogs);
   const connectedAppsRef = useRef(connectedApps);
   const smartDevicesRef = useRef(smartDevices);
   const smartRoutinesRef = useRef(smartRoutines);
@@ -306,6 +325,7 @@ export function LiveVoiceView({
     tasksRef.current = tasks;
     notesRef.current = notes;
     contactsRef.current = contacts;
+    callLogsRef.current = callLogs;
     connectedAppsRef.current = connectedApps;
     smartDevicesRef.current = smartDevices;
     smartRoutinesRef.current = smartRoutines;
@@ -324,6 +344,7 @@ export function LiveVoiceView({
     tasks,
     notes,
     contacts,
+    callLogs,
     connectedApps,
     smartDevices,
     smartRoutines,
@@ -554,7 +575,12 @@ export function LiveVoiceView({
   // Sync dynamic MediaSession widget on phone Lock Screen whenever voice state updates
   const isAiSpeakingNow = aiLevel > 0.05;
   useEffect(() => {
-    if (status !== 'active' || profile.lockScreenMode === false) return;
+    if (
+      status !== 'active' ||
+      (profile.lockScreenMode === false && profile.backgroundMode === false)
+    ) {
+      return;
+    }
     const statusLabel = isReconnecting
       ? 'Reconnecting...'
       : isAiSpeakingNow
@@ -594,12 +620,43 @@ export function LiveVoiceView({
     isReconnecting,
     assistantName,
     profile.lockScreenMode,
+    profile.backgroundMode,
     profile.voiceLockEnabled,
     profile.ownerVoicePrint,
   ]);
 
+  useEffect(() => {
+    if (!isNativeCapacitorApp()) return;
+    const refreshNativeBg = () => {
+      void getBackgroundServiceStatus().then((st) => {
+        if (!isMountedRef.current) return;
+        setNativeBgStatus({
+          ignoringBatteryOptimizations: st.ignoringBatteryOptimizations,
+          serviceRunning: st.serviceRunning,
+        });
+      });
+    };
+    refreshNativeBg();
+    const onFocusOrVis = () => {
+      if (document.visibilityState === 'visible') {
+        refreshNativeBg();
+      }
+    };
+    window.addEventListener('focus', refreshNativeBg);
+    document.addEventListener('visibilitychange', onFocusOrVis);
+    return () => {
+      window.removeEventListener('focus', refreshNativeBg);
+      document.removeEventListener('visibilitychange', onFocusOrVis);
+    };
+  }, [backgroundMode]);
+
   const startBackgroundKeepAlive = () => {
-    if (profileRef.current.lockScreenMode === false) return;
+    if (
+      profileRef.current.lockScreenMode === false &&
+      profileRef.current.backgroundMode === false
+    ) {
+      return;
+    }
 
     try {
       if (!keepAliveBlobUrlRef.current) {
@@ -629,7 +686,8 @@ export function LiveVoiceView({
         void outputCtxRef.current.resume().catch(() => {});
       }
       if (
-        profileRef.current.lockScreenMode !== false &&
+        (profileRef.current.lockScreenMode !== false ||
+          profileRef.current.backgroundMode !== false) &&
         keepAliveAudioRef.current &&
         keepAliveAudioRef.current.paused &&
         !isMutedRef.current
@@ -940,7 +998,8 @@ export function LiveVoiceView({
     const handleVisibilityRecovery = () => {
       if (document.visibilityState === 'hidden') {
         if (
-          profileRef.current.lockScreenMode !== false &&
+          (profileRef.current.lockScreenMode !== false ||
+            profileRef.current.backgroundMode !== false) &&
           keepAliveAudioRef.current &&
           keepAliveAudioRef.current.paused &&
           !isMutedRef.current
@@ -1149,6 +1208,7 @@ export function LiveVoiceView({
             tasks: tasksRef.current,
             notes: notesRef.current,
             contacts: contactsRef.current,
+            recentCallLogs: callLogsRef.current.slice(0, 20),
             connectedApps: connectedAppsRef.current,
             smartDevices: smartDevicesRef.current,
             smartRoutines: smartRoutinesRef.current,
@@ -1160,6 +1220,7 @@ export function LiveVoiceView({
             })),
             googleWorkspace: googleWorkspaceRef.current,
             currentLocation: currentLocationRef.current || undefined,
+            clientTimeContext: getClientTimeContext(),
             screenContext: {
               activeView: activeViewRef.current,
               isScreenSharing: isScreenSharingRef.current,
@@ -2088,13 +2149,32 @@ export function LiveVoiceView({
               <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-700 dark:text-zinc-300">
                 <input
                   type="checkbox"
+                  checked={backgroundMode}
+                  onChange={(e) => {
+                    const nextVal = e.target.checked;
+                    onUpdateProfile({ ...profile, backgroundMode: nextVal });
+                    if (nextVal && statusRef.current === 'active') {
+                      startBackgroundKeepAlive();
+                    } else if (!nextVal && !lockScreenMode) {
+                      stopBackgroundKeepAlive();
+                    }
+                  }}
+                  className="accent-sky-600 w-3.5 h-3.5"
+                />
+                <Layers className="w-3.5 h-3.5 text-sky-500" />
+                <span>Background Mode</span>
+              </label>
+
+              <label className="inline-flex items-center gap-2 cursor-pointer text-zinc-700 dark:text-zinc-300">
+                <input
+                  type="checkbox"
                   checked={lockScreenMode}
                   onChange={(e) => {
                     const nextVal = e.target.checked;
                     onUpdateProfile({ ...profile, lockScreenMode: nextVal });
                     if (nextVal && statusRef.current === 'active') {
                       startBackgroundKeepAlive();
-                    } else if (!nextVal) {
+                    } else if (!nextVal && !backgroundMode) {
                       stopBackgroundKeepAlive();
                     }
                   }}
@@ -2138,18 +2218,47 @@ export function LiveVoiceView({
               </label>
             </div>
 
-            <div className="shrink-0">
-              <PWAInstallButton compact />
+            <div className="shrink-0 flex items-center gap-2">
+              {isNativeCapacitorApp() ? (
+                nativeBgStatus.ignoringBatteryOptimizations ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 whitespace-nowrap">
+                    <BatteryCharging className="w-3.5 h-3.5" />
+                    <span>Battery: Unrestricted</span>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await requestBatteryOptimizationExemption();
+                      setNativeBgStatus({
+                        ignoringBatteryOptimizations:
+                          res.ignoringBatteryOptimizations,
+                        serviceRunning: res.serviceRunning,
+                      });
+                    }}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 text-[11px] font-medium text-amber-700 dark:text-amber-300 whitespace-nowrap transition-colors"
+                  >
+                    <BatteryCharging className="w-3.5 h-3.5" />
+                    <span>Allow Background Battery</span>
+                  </button>
+                )
+              ) : (
+                <PWAInstallButton compact />
+              )}
             </div>
           </div>
         </div>
 
         {/* Live Transcript Feed + Quick Text Prompt */}
         <div className="rounded-xl border border-zinc-200 dark:border-sky-500/20 bg-white dark:bg-[#09101B]/90 hud-corners backdrop-blur-md flex flex-col overflow-hidden min-h-[200px] max-h-[280px]">
-          <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-500 dark:text-sky-300/80 flex items-center justify-between">
+          <div className="px-4 py-2.5 border-b border-zinc-200 dark:border-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-500 dark:text-sky-300/80 flex items-center justify-between gap-2">
             <span>Live Transcript</span>
             <span className="text-[11px] font-sans font-normal text-zinc-400">
-              Install app on phone for reliable background audio
+              {isNativeCapacitorApp()
+                ? backgroundMode
+                  ? 'Background Service active · Screen off me bhi chalega'
+                  : 'Background Mode off · Enable above to run minimized'
+                : 'Install app on phone for reliable background audio'}
             </span>
           </div>
 
