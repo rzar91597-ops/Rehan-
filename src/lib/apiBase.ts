@@ -45,6 +45,40 @@ export function setBackendBaseUrl(url: string): void {
   }
 }
 
+export function getCandidateBackendUrls(): string[] {
+  if (typeof window === 'undefined') return [];
+  const list: string[] = [];
+  const add = (raw?: string | null) => {
+    const clean = normalizeBaseUrl(raw);
+    if (clean && !list.includes(clean)) {
+      list.push(clean);
+    }
+  };
+  add(window.localStorage.getItem(STORAGE_KEY));
+  add(import.meta.env.VITE_JARVIS_BACKEND_URL as string | undefined);
+  if (isNativeCapacitorApp()) {
+    add(DEFAULT_NATIVE_BACKEND_URL);
+  }
+  return list;
+}
+
+export async function wakeUpBackend(timeoutMs = 12000): Promise<boolean> {
+  const target = resolveApiUrl('/api/health');
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const resp = await window.fetch(target, {
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    return resp.ok;
+  } catch {
+    return false;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 export function resolveApiUrl(path: string): string {
   if (!path.startsWith('/')) return path;
   const base = getBackendBaseUrl();

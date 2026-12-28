@@ -1,6 +1,7 @@
 package com.jarvis.personalai;
 
 import android.Manifest;
+import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.media.AudioManager;
@@ -18,15 +19,43 @@ import java.util.List;
 public class MainActivity extends BridgeActivity {
 
     private static final int JARVIS_PERMISSION_REQUEST_CODE = 4096;
+    private static volatile String pendingWidgetAction = null;
+
+    public static String consumePendingAction() {
+        String action = pendingWidgetAction;
+        pendingWidgetAction = null;
+        return action;
+    }
+
+    private void captureActionFromIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String action = intent.getStringExtra(JarvisWidgetProvider.EXTRA_JARVIS_ACTION);
+        if (action != null && !action.trim().isEmpty()) {
+            pendingWidgetAction = action.trim().toLowerCase();
+            intent.removeExtra(JarvisWidgetProvider.EXTRA_JARVIS_ACTION);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(JarvisBackgroundPlugin.class);
         registerPlugin(JarvisPhonePlugin.class);
+        registerPlugin(JarvisAlarmPlugin.class);
+        registerPlugin(JarvisDevicePlugin.class);
         super.onCreate(savedInstanceState);
+        captureActionFromIntent(getIntent());
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
         configureHolographicSystemBars();
         requestCorePermissionsIfNeeded();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        captureActionFromIntent(intent);
     }
 
     @Override

@@ -258,6 +258,19 @@ export function mapToolToPermission(
     case 'search_photos':
     case 'diagnose_and_repair_jarvis':
     case 'sing_song':
+    case 'set_alarm':
+    case 'set_timer':
+    case 'set_reminder':
+    case 'get_weather_briefing':
+    case 'manage_expense':
+    case 'translate_text':
+    case 'toggle_wake_word':
+      return { permissionId: 'internal_app_control', isHighPrivilege: false };
+    case 'read_notifications':
+    case 'reply_notification':
+      return { permissionId: 'notifications', isHighPrivilege: false };
+    case 'device_control':
+      return { permissionId: 'internal_app_control', isHighPrivilege: false };
     default:
       return { permissionId: 'internal_app_control', isHighPrivilege: false };
   }

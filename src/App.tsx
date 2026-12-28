@@ -23,6 +23,11 @@ import { SmartHomeView } from './components/SmartHomeView';
 import { VisionView } from './components/VisionView';
 import { LocationView } from './components/LocationView';
 import { PermissionsView } from './components/PermissionsView';
+import { HubView, type HubSubTab } from './components/HubView';
+import { HisabView } from './components/HisabView';
+import { DocsTranslatorView } from './components/DocsTranslatorView';
+import { LifeView } from './components/LifeView';
+import { ContractorView } from './components/ContractorView';
 import { PermissionPromptDialog } from './components/PermissionPromptDialog';
 import { ScreenControlOverlay } from './components/ScreenControlOverlay';
 import { AppLaunchOverlay } from './components/AppLaunchOverlay';
@@ -63,6 +68,41 @@ import {
   requestPhoneBridgePermissions,
   type PhoneBridgeStatus,
 } from './lib/phoneBridge';
+import {
+  cancelNativeAlarm,
+  checkExactAlarmPermission,
+  computeNextTriggerFromHHMM,
+  openAndroidSystemAlarm,
+  openAndroidSystemTimer,
+  openExactAlarmPermissionSettings,
+  playAlarmChime,
+  scheduleNativeAlarm,
+  showBrowserNotification,
+} from './lib/alarmBridge';
+import {
+  clearStoredNotifications,
+  DEFAULT_DEVICE_STATE,
+  fetchDeviceSystemState,
+  fetchRecentNotifications,
+  openDeviceSettings,
+  openNotificationAccessSettings,
+  sendNotificationReply,
+  setDeviceBrightness,
+  setDeviceRingerMode,
+  setDeviceTorch,
+  setDeviceVolume,
+  consumePendingWidgetAction,
+  type SystemSettingsSection,
+} from './lib/deviceBridge';
+import { tryParseOfflineCommand } from './lib/offlineRouter';
+import { WakeWordController } from './lib/wakeWord';
+import { auth } from './lib/firebase';
+import {
+  deleteCloudItem,
+  pullAllFromCloud,
+  pushAllToCloud,
+} from './lib/cloudSync';
+import { onAuthStateChanged } from 'firebase/auth';
 import {
   DEFAULT_EXTERNAL_BRIDGE_CONFIG,
   dispatchExternalBridgeCommand,
@@ -176,6 +216,33 @@ import type {
   VisionAnalysisMode,
   VisionScanResult,
   VoiceName,
+  AlarmItem,
+  DeviceNotificationItem,
+  DeviceSystemState,
+  ExpenseItem,
+  ExpenseType,
+  TimerItem,
+  CallSummaryItem,
+  GeofenceReminder,
+  HabitItem,
+  HabitKind,
+  LifeSubTab,
+  ContractorBusinessProfile,
+  ContractorDueItem,
+  ContractorQuotation,
+  ContractorSite,
+  ContractorSubTab,
+  ContractorWorker,
+  HazriRecord,
+  HazriStatus,
+  MeasurementNote,
+  QuotationLineItem,
+  SiteExpenseItem,
+  DailyWorkReportItem,
+  MaterialStockItem,
+  SitePhotoItem,
+  SnagItem,
+  SubContractItem,
 } from './types/assistant';
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -217,6 +284,109 @@ export default function App() {
   );
   const [tasks, setTasks] = usePersistentState<TaskItem[]>('saathi_tasks', []);
   const [notes, setNotes] = usePersistentState<NoteItem[]>('saathi_notes', []);
+  const [expenses, setExpenses] = usePersistentState<ExpenseItem[]>(
+    'jarvis_expenses_v1',
+    []
+  );
+  const [alarms, setAlarms] = usePersistentState<AlarmItem[]>(
+    'jarvis_alarms_v1',
+    []
+  );
+  const [timers, setTimers] = useState<TimerItem[]>([]);
+  const [activeAlarmAlert, setActiveAlarmAlert] = useState<{
+    id: string;
+    label: string;
+    kind: 'alarm' | 'reminder' | 'timer';
+  } | null>(null);
+  const [hubSubTab, setHubSubTab] = useState<HubSubTab>('briefing');
+  const [lifeSubTab, setLifeSubTab] = useState<LifeSubTab>('habits');
+  const [habits, setHabits] = usePersistentState<HabitItem[]>(
+    'jarvis_habits_v1',
+    []
+  );
+  const [geofences, setGeofences] = usePersistentState<GeofenceReminder[]>(
+    'jarvis_geofences_v1',
+    []
+  );
+  const [callSummaries, setCallSummaries] = usePersistentState<CallSummaryItem[]>(
+    'jarvis_call_summaries_v1',
+    []
+  );
+  const [dismissedUpiIds, setDismissedUpiIds] = usePersistentState<string[]>(
+    'jarvis_dismissed_upi_v1',
+    []
+  );
+  const [contractorSubTab, setContractorSubTab] =
+    useState<ContractorSubTab>('sites');
+  const [contractorSites, setContractorSites] = usePersistentState<
+    ContractorSite[]
+  >('jarvis_contractor_sites_v1', []);
+  const [siteExpenses, setSiteExpenses] = usePersistentState<SiteExpenseItem[]>(
+    'jarvis_contractor_expenses_v1',
+    []
+  );
+  const [contractorWorkers, setContractorWorkers] = usePersistentState<
+    ContractorWorker[]
+  >('jarvis_contractor_workers_v1', []);
+  const [hazriRecords, setHazriRecords] = usePersistentState<HazriRecord[]>(
+    'jarvis_contractor_hazri_v1',
+    []
+  );
+  const [contractorQuotes, setContractorQuotes] = usePersistentState<
+    ContractorQuotation[]
+  >('jarvis_contractor_quotes_v1', []);
+  const [draftQuoteItems, setDraftQuoteItems] = usePersistentState<
+    QuotationLineItem[]
+  >('jarvis_contractor_draft_quote_v1', []);
+  const [measurements, setMeasurements] = usePersistentState<MeasurementNote[]>(
+    'jarvis_contractor_measurements_v1',
+    []
+  );
+  const [contractorDues, setContractorDues] = usePersistentState<
+    ContractorDueItem[]
+  >('jarvis_contractor_dues_v1', []);
+  const [businessProfile, setBusinessProfile] =
+    usePersistentState<ContractorBusinessProfile>('jarvis_contractor_biz_v1', {
+      companyName: 'Rehan Interiors',
+      ownerName: 'Rehan',
+      phone: '',
+      gstin: '',
+      address: '',
+    });
+  const [dailyReports, setDailyReports] = usePersistentState<
+    DailyWorkReportItem[]
+  >('jarvis_contractor_dpr_v1', []);
+  const [stockItems, setStockItems] = usePersistentState<MaterialStockItem[]>(
+    'jarvis_contractor_stock_v1',
+    []
+  );
+  const [subContracts, setSubContracts] = usePersistentState<SubContractItem[]>(
+    'jarvis_contractor_theka_v1',
+    []
+  );
+  const [sitePhotos, setSitePhotos] = usePersistentState<SitePhotoItem[]>(
+    'jarvis_contractor_photos_v1',
+    []
+  );
+  const [snags, setSnags] = usePersistentState<SnagItem[]>(
+    'jarvis_contractor_snags_v1',
+    []
+  );
+  const [deviceState, setDeviceState] = useState<DeviceSystemState>(
+    DEFAULT_DEVICE_STATE
+  );
+  const [deviceNotifications, setDeviceNotifications] = useState<
+    DeviceNotificationItem[]
+  >([]);
+  const [wakeWordListening, setWakeWordListening] = useState(false);
+  const [wakeWordError, setWakeWordError] = useState<string | null>(null);
+  const wakeWordRef = useRef<WakeWordController | null>(null);
+  const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = usePersistentState<
+    number | null
+  >('jarvis_cloud_synced_at_v1', null);
+  const [cloudSyncMessage, setCloudSyncMessage] = useState<string | null>(null);
   const [conversations, setConversations] = usePersistentState<Conversation[]>(
     'saathi_conversations',
     []
@@ -2777,7 +2947,12 @@ export default function App() {
         args.openView === 'google' ||
         args.openView === 'workspace' ||
         args.openView === 'memory' ||
-        args.openView === 'permissions'
+        args.openView === 'permissions' ||
+        args.openView === 'hub' ||
+        args.openView === 'hisab' ||
+        args.openView === 'docs' ||
+        args.openView === 'life' ||
+        args.openView === 'contractor'
       ) {
         setActiveView(args.openView as ViewMode);
         changed.push(`View → ${args.openView}`);
@@ -4164,8 +4339,1089 @@ export default function App() {
       const clock = getClientTimeContext();
       return `Current Time: ${clock.localTime} · ${clock.localDate} (${clock.timeZone})`;
     }
+    if (name === 'set_alarm') {
+      const timeHHMM = String(args.timeHHMM || '07:00').trim();
+      const label = String(args.label || 'Jarvis Alarm').trim();
+      const repeatDaily = Boolean(args.repeatDaily);
+      handleAddAlarm({ label, kind: 'alarm', timeHHMM, repeatDaily });
+      setHubSubTab('alarms');
+      return `Alarm set for ${timeHHMM} · "${label}"`;
+    }
+    if (name === 'set_timer') {
+      const mins = Number(args.minutes || 0);
+      const secs = Number(args.seconds || 0);
+      const total = Math.max(1, Math.round(mins * 60 + secs));
+      const label = String(args.label || 'Timer').trim();
+      handleAddTimer(total, label);
+      setHubSubTab('alarms');
+      return `Timer started · ${total}s (${label})`;
+    }
+    if (name === 'set_reminder') {
+      const label = String(args.label || 'Reminder').trim();
+      const mins = args.minutesFromNow !== undefined ? Number(args.minutesFromNow) : undefined;
+      const timeHHMM = args.timeHHMM ? String(args.timeHHMM).trim() : undefined;
+      handleAddAlarm({
+        label,
+        kind: 'reminder',
+        timeHHMM,
+        minutesFromNow: Number.isFinite(mins) ? mins : timeHHMM ? undefined : 15,
+      });
+      setHubSubTab('alarms');
+      return `Reminder scheduled · "${label}"`;
+    }
+    if (name === 'read_notifications') {
+      setHubSubTab('phone');
+      setActiveView('hub');
+      void handleRefreshNotifications();
+      const filter = String(args.appFilter || '').toLowerCase().trim();
+      const matched = filter
+        ? deviceNotifications.filter(
+            (n) =>
+              n.appName.toLowerCase().includes(filter) ||
+              n.title.toLowerCase().includes(filter)
+          )
+        : deviceNotifications;
+      return matched.length > 0
+        ? `Opened Notification Reader (${matched.length} matching alert${matched.length === 1 ? '' : 's'})`
+        : 'Opened Notification Reader (enable Notification Access on Android APK if empty).';
+    }
+    if (name === 'reply_notification') {
+      const q = String(args.query || '').toLowerCase().trim();
+      const msg = String(args.message || '').trim();
+      const match = deviceNotifications.find(
+        (n) =>
+          n.canReply &&
+          (n.title.toLowerCase().includes(q) ||
+            n.appName.toLowerCase().includes(q) ||
+            n.text.toLowerCase().includes(q))
+      );
+      if (match && msg) {
+        void handleReplyNotification(match.key, msg);
+        return `Sending quick reply to "${match.title}" (${match.appName})`;
+      }
+      setHubSubTab('phone');
+      setActiveView('hub');
+      return `No replyable notification matched "${q}" — opened Alerts panel.`;
+    }
+    if (name === 'device_control') {
+      const action = String(args.action || '').toLowerCase();
+      const value = Number(args.value);
+      if (action === 'torch_on') {
+        void setDeviceTorch(true).then(() => handleRefreshDeviceState());
+        return 'Flashlight turned ON';
+      }
+      if (action === 'torch_off') {
+        void setDeviceTorch(false).then(() => handleRefreshDeviceState());
+        return 'Flashlight turned OFF';
+      }
+      if (action === 'set_volume' && Number.isFinite(value)) {
+        void setDeviceVolume(value).then(() => handleRefreshDeviceState());
+        return `Media volume → ${Math.round(value)}%`;
+      }
+      if (action === 'set_brightness' && Number.isFinite(value)) {
+        void setDeviceBrightness(value).then(() => handleRefreshDeviceState());
+        return `Brightness → ${Math.round(value)}%`;
+      }
+      if (action === 'ringer_normal') {
+        void setDeviceRingerMode('normal').then(() => handleRefreshDeviceState());
+        return 'Ringer mode → Normal';
+      }
+      if (action === 'ringer_vibrate') {
+        void setDeviceRingerMode('vibrate').then(() => handleRefreshDeviceState());
+        return 'Ringer mode → Vibrate';
+      }
+      if (action === 'ringer_silent') {
+        void setDeviceRingerMode('silent').then(() => handleRefreshDeviceState());
+        return 'Ringer mode → Silent';
+      }
+      if (action === 'get_battery') {
+        void handleRefreshDeviceState();
+        setHubSubTab('phone');
+        setActiveView('hub');
+        return deviceState.batteryPct !== null
+          ? `Battery: ${deviceState.batteryPct}%${deviceState.isCharging ? ' (charging)' : ''}`
+          : 'Checking battery status...';
+      }
+      const settingsMap: Record<string, SystemSettingsSection> = {
+        open_wifi_settings: 'wifi',
+        open_bluetooth_settings: 'bluetooth',
+        open_display_settings: 'display',
+        open_sound_settings: 'sound',
+        open_battery_settings: 'battery',
+        open_dnd_settings: 'dnd',
+      };
+      if (settingsMap[action]) {
+        void openDeviceSettings(settingsMap[action]);
+        return `Opened ${settingsMap[action]} settings`;
+      }
+      setHubSubTab('phone');
+      setActiveView('hub');
+      return `Opened Phone Controls (${action})`;
+    }
+    if (name === 'get_weather_briefing') {
+      setHubSubTab('briefing');
+      return `Fetched live ${String(args.topic || 'india')} briefing`;
+    }
+    if (name === 'manage_expense') {
+      const action = String(args.action || 'summary').toLowerCase();
+      if (action === 'add' && Number(args.amount) > 0) {
+        const expType: ExpenseType =
+          String(args.type || '').toLowerCase() === 'income' ? 'income' : 'expense';
+        const amount = Math.round(Number(args.amount) * 100) / 100;
+        const category = String(args.category || 'Other').trim();
+        const note = String(args.note || category).trim();
+        const now = new Date();
+        const dateIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        handleAddExpense({ amount, type: expType, category, note, dateIso });
+        return `Saved ${expType} ₹${amount} · ${category}`;
+      }
+      if (action === 'delete') {
+        const q = String(args.note || args.category || '').toLowerCase().trim();
+        setExpenses((prev) => {
+          const idx = prev.findIndex(
+            (e) =>
+              !q ||
+              e.note.toLowerCase().includes(q) ||
+              e.category.toLowerCase().includes(q)
+          );
+          if (idx < 0) return prev;
+          const removed = prev[idx];
+          void deleteCloudItem('expenses', removed.id).catch(() => {});
+          return prev.filter((_, i) => i !== idx);
+        });
+        return 'Removed matching Hisab entry';
+      }
+      setActiveView('hisab');
+      const month = new Date().toISOString().slice(0, 7);
+      const spent = expenses
+        .filter((e) => e.type === 'expense' && e.dateIso.startsWith(month))
+        .reduce((sum, e) => sum + e.amount, 0);
+      return `Opened Hisab (This month spent: ₹${spent.toLocaleString('en-IN')})`;
+    }
+    if (name === 'translate_text') {
+      const translated = String(args.translation || '').trim();
+      return translated
+        ? `Translated → ${translated.slice(0, 60)}`
+        : 'Translation completed';
+    }
+    if (name === 'toggle_wake_word') {
+      const enabled = Boolean(args.enabled);
+      const phrase = String(args.phrase || profile.wakeWordPhrase || 'Hey Jarvis').trim();
+      handleUpdateWakeWord(enabled, phrase);
+      return `Wake word ${enabled ? 'enabled' : 'disabled'} ("${phrase}")`;
+    }
     return 'Action completed.';
   };
+
+  // --- New Feature Handlers (Alarms, Timers, Phone Controls, Hisab, Wake Word, Cloud Sync) ---
+  const handleRefreshDeviceState = useCallback(async () => {
+    const next = await fetchDeviceSystemState();
+    const exactAllowed = await checkExactAlarmPermission();
+    setDeviceState({ ...next, exactAlarmAllowed: exactAllowed });
+  }, []);
+
+  const handleRefreshNotifications = useCallback(async () => {
+    const res = await fetchRecentNotifications(30);
+    setDeviceNotifications(res.notifications);
+    setDeviceState((prev) => ({
+      ...prev,
+      notificationAccessGranted: res.granted,
+    }));
+  }, []);
+
+  const handleReplyNotification = useCallback(
+    async (key: string, message: string) => {
+      const res = await sendNotificationReply(key, message);
+      return Boolean(res.ok);
+    },
+    []
+  );
+
+  const handleAddAlarm = useCallback(
+    (opts: {
+      label: string;
+      kind: 'alarm' | 'reminder';
+      timeHHMM?: string;
+      minutesFromNow?: number;
+      repeatDaily?: boolean;
+    }) => {
+      const triggerAt = opts.timeHHMM
+        ? computeNextTriggerFromHHMM(opts.timeHHMM)
+        : Date.now() + Math.max(1, opts.minutesFromNow || 15) * 60_000;
+      const item: AlarmItem = {
+        id: crypto.randomUUID(),
+        label: opts.label || (opts.kind === 'reminder' ? 'Reminder' : 'Alarm'),
+        kind: opts.kind,
+        triggerAt,
+        timeHHMM: opts.timeHHMM,
+        repeatDaily: opts.repeatDaily,
+        enabled: true,
+        createdAt: Date.now(),
+      };
+      setAlarms((prev) => [item, ...prev]);
+      void scheduleNativeAlarm(item);
+    },
+    [setAlarms]
+  );
+
+  const handleToggleAlarm = useCallback(
+    (id: string) => {
+      setAlarms((prev) =>
+        prev.map((a) => {
+          if (a.id !== id) return a;
+          const nextEnabled = !a.enabled;
+          const nextTrigger =
+            nextEnabled && a.triggerAt <= Date.now() && a.timeHHMM
+              ? computeNextTriggerFromHHMM(a.timeHHMM)
+              : a.triggerAt;
+          const updated = { ...a, enabled: nextEnabled, triggerAt: nextTrigger };
+          if (nextEnabled) {
+            void scheduleNativeAlarm(updated);
+          } else {
+            void cancelNativeAlarm(a.id);
+          }
+          return updated;
+        })
+      );
+    },
+    [setAlarms]
+  );
+
+  const handleDeleteAlarm = useCallback(
+    (id: string) => {
+      void cancelNativeAlarm(id);
+      void deleteCloudItem('alarms', id).catch(() => {});
+      setAlarms((prev) => prev.filter((a) => a.id !== id));
+    },
+    [setAlarms]
+  );
+
+  const handleAddTimer = useCallback((seconds: number, label: string) => {
+    const safeSec = Math.max(1, Math.round(seconds));
+    const timer: TimerItem = {
+      id: crypto.randomUUID(),
+      label: label || 'Timer',
+      durationSec: safeSec,
+      remainingSec: safeSec,
+      endAt: Date.now() + safeSec * 1000,
+      running: true,
+      finished: false,
+    };
+    setTimers((prev) => [timer, ...prev]);
+  }, []);
+
+  const handleToggleTimer = useCallback((id: string) => {
+    setTimers((prev) =>
+      prev.map((t) => {
+        if (t.id !== id) return t;
+        if (t.running) {
+          return {
+            ...t,
+            running: false,
+            remainingSec: Math.max(0, Math.ceil((t.endAt - Date.now()) / 1000)),
+          };
+        }
+        const rem = t.remainingSec > 0 ? t.remainingSec : t.durationSec;
+        return {
+          ...t,
+          running: true,
+          finished: false,
+          remainingSec: rem,
+          endAt: Date.now() + rem * 1000,
+        };
+      })
+    );
+  }, []);
+
+  const handleResetTimer = useCallback((id: string) => {
+    setTimers((prev) =>
+      prev.map((t) =>
+        t.id === id
+          ? {
+              ...t,
+              running: false,
+              finished: false,
+              remainingSec: t.durationSec,
+              endAt: Date.now() + t.durationSec * 1000,
+            }
+          : t
+      )
+    );
+  }, []);
+
+  const handleDeleteTimer = useCallback((id: string) => {
+    setTimers((prev) => prev.filter((t) => t.id !== id));
+  }, []);
+
+  const handleAddExpense = useCallback(
+    (entry: {
+      amount: number;
+      type: ExpenseType;
+      category: string;
+      note: string;
+      dateIso: string;
+    }) => {
+      const item: ExpenseItem = {
+        id: crypto.randomUUID(),
+        amount: entry.amount,
+        type: entry.type,
+        category: entry.category,
+        note: entry.note,
+        dateIso: entry.dateIso,
+        createdAt: Date.now(),
+      };
+      setExpenses((prev) => [item, ...prev]);
+    },
+    [setExpenses]
+  );
+
+  const handleDeleteExpense = useCallback(
+    (id: string) => {
+      void deleteCloudItem('expenses', id).catch(() => {});
+      setExpenses((prev) => prev.filter((e) => e.id !== id));
+    },
+    [setExpenses]
+  );
+
+  const localTodayIso = () => {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  };
+
+  const handleAddHabit = useCallback(
+    (item: {
+      title: string;
+      kind: HabitKind;
+      dailyTarget: number;
+      unit: string;
+      reminderTime?: string;
+      notes?: string;
+    }) => {
+      const next: HabitItem = {
+        id: crypto.randomUUID(),
+        title: item.title,
+        kind: item.kind,
+        dailyTarget: item.dailyTarget,
+        unit: item.unit,
+        completedToday: 0,
+        lastCompletedDate: '',
+        streak: 0,
+        reminderTime: item.reminderTime,
+        notes: item.notes,
+        createdAt: Date.now(),
+      };
+      setHabits((prev) => [next, ...prev]);
+    },
+    [setHabits]
+  );
+
+  const handleIncrementHabit = useCallback(
+    (id: string, delta: number) => {
+      const today = localTodayIso();
+      const yDate = new Date();
+      yDate.setDate(yDate.getDate() - 1);
+      const yesterday = `${yDate.getFullYear()}-${String(yDate.getMonth() + 1).padStart(2, '0')}-${String(yDate.getDate()).padStart(2, '0')}`;
+
+      setHabits((prev) =>
+        prev.map((h) => {
+          if (h.id !== id) return h;
+          const prevToday = h.lastCompletedDate === today ? h.completedToday : 0;
+          const nextCount = prevToday + delta;
+          const crossedTarget = prevToday < h.dailyTarget && nextCount >= h.dailyTarget;
+          const nextStreak = crossedTarget
+            ? h.lastCompletedDate === yesterday
+              ? h.streak + 1
+              : Math.max(1, h.streak === 0 ? 1 : h.streak + 1)
+            : h.streak;
+          return {
+            ...h,
+            completedToday: nextCount,
+            lastCompletedDate: today,
+            streak: nextStreak,
+          };
+        })
+      );
+    },
+    [setHabits]
+  );
+
+  const handleDeleteHabit = useCallback(
+    (id: string) => {
+      setHabits((prev) => prev.filter((h) => h.id !== id));
+    },
+    [setHabits]
+  );
+
+  const handleAddGeofence = useCallback(
+    (geo: {
+      label: string;
+      lat: number;
+      lng: number;
+      radiusMeters: number;
+      triggerOn: 'enter' | 'exit';
+    }) => {
+      const item: GeofenceReminder = {
+        id: crypto.randomUUID(),
+        ...geo,
+        enabled: true,
+        wasInside: false,
+        createdAt: Date.now(),
+      };
+      setGeofences((prev) => [item, ...prev]);
+    },
+    [setGeofences]
+  );
+
+  const handleToggleGeofence = useCallback(
+    (id: string) => {
+      setGeofences((prev) =>
+        prev.map((g) => (g.id === id ? { ...g, enabled: !g.enabled } : g))
+      );
+    },
+    [setGeofences]
+  );
+
+  const handleDeleteGeofence = useCallback(
+    (id: string) => {
+      setGeofences((prev) => prev.filter((g) => g.id !== id));
+    },
+    [setGeofences]
+  );
+
+  const handleAddCallSummary = useCallback(
+    (item: CallSummaryItem) => {
+      setCallSummaries((prev) => [item, ...prev].slice(0, 30));
+    },
+    [setCallSummaries]
+  );
+
+  const handleDeleteCallSummary = useCallback(
+    (id: string) => {
+      setCallSummaries((prev) => prev.filter((c) => c.id !== id));
+    },
+    [setCallSummaries]
+  );
+
+  const handleDismissUpiId = useCallback(
+    (id: string) => {
+      setDismissedUpiIds((prev) =>
+        prev.includes(id) ? prev : [id, ...prev].slice(0, 200)
+      );
+    },
+    [setDismissedUpiIds]
+  );
+
+  const handleAddSite = useCallback(
+    (site: Omit<ContractorSite, 'id' | 'createdAt'>) => {
+      setContractorSites((prev) => [
+        { ...site, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setContractorSites]
+  );
+
+  const handleUpdateSite = useCallback(
+    (id: string, patch: Partial<ContractorSite>) => {
+      setContractorSites((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, ...patch } : s))
+      );
+    },
+    [setContractorSites]
+  );
+
+  const handleDeleteSite = useCallback(
+    (id: string) => {
+      setContractorSites((prev) => prev.filter((s) => s.id !== id));
+    },
+    [setContractorSites]
+  );
+
+  const handleAddSiteExpense = useCallback(
+    (exp: Omit<SiteExpenseItem, 'id' | 'createdAt'>) => {
+      setSiteExpenses((prev) => [
+        { ...exp, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setSiteExpenses]
+  );
+
+  const handleDeleteSiteExpense = useCallback(
+    (id: string) => {
+      setSiteExpenses((prev) => prev.filter((e) => e.id !== id));
+    },
+    [setSiteExpenses]
+  );
+
+  const handleAddWorker = useCallback(
+    (worker: Omit<ContractorWorker, 'id' | 'createdAt'>) => {
+      setContractorWorkers((prev) => [
+        { ...worker, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setContractorWorkers]
+  );
+
+  const handleDeleteWorker = useCallback(
+    (id: string) => {
+      setContractorWorkers((prev) => prev.filter((w) => w.id !== id));
+    },
+    [setContractorWorkers]
+  );
+
+  const handleUpsertHazri = useCallback(
+    (record: {
+      workerId: string;
+      dateIso: string;
+      status: HazriStatus;
+      advance: number;
+      siteId?: string;
+      note?: string;
+    }) => {
+      setHazriRecords((prev) => {
+        const idx = prev.findIndex(
+          (r) => r.workerId === record.workerId && r.dateIso === record.dateIso
+        );
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = { ...copy[idx], ...record };
+          return copy;
+        }
+        return [{ ...record, id: crypto.randomUUID() }, ...prev];
+      });
+    },
+    [setHazriRecords]
+  );
+
+  const handleSaveQuotation = useCallback(
+    (quote: ContractorQuotation) => {
+      setContractorQuotes((prev) => [quote, ...prev]);
+    },
+    [setContractorQuotes]
+  );
+
+  const handleDeleteQuotation = useCallback(
+    (id: string) => {
+      setContractorQuotes((prev) => prev.filter((q) => q.id !== id));
+    },
+    [setContractorQuotes]
+  );
+
+  const handleAddMeasurement = useCallback(
+    (item: Omit<MeasurementNote, 'id' | 'createdAt'>) => {
+      setMeasurements((prev) => [
+        { ...item, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setMeasurements]
+  );
+
+  const handleDeleteMeasurement = useCallback(
+    (id: string) => {
+      setMeasurements((prev) => prev.filter((m) => m.id !== id));
+    },
+    [setMeasurements]
+  );
+
+  const handleAddDue = useCallback(
+    (item: Omit<ContractorDueItem, 'id' | 'createdAt'>) => {
+      setContractorDues((prev) => [
+        { ...item, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setContractorDues]
+  );
+
+  const handleUpdateDue = useCallback(
+    (id: string, patch: Partial<ContractorDueItem>) => {
+      setContractorDues((prev) =>
+        prev.map((d) => (d.id === id ? { ...d, ...patch } : d))
+      );
+    },
+    [setContractorDues]
+  );
+
+  const handleDeleteDue = useCallback(
+    (id: string) => {
+      setContractorDues((prev) => prev.filter((d) => d.id !== id));
+    },
+    [setContractorDues]
+  );
+
+  const handleAddDailyReport = useCallback(
+    (item: Omit<DailyWorkReportItem, 'id' | 'createdAt'>) => {
+      setDailyReports((prev) => [
+        { ...item, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setDailyReports]
+  );
+
+  const handleDeleteDailyReport = useCallback(
+    (id: string) => {
+      setDailyReports((prev) => prev.filter((r) => r.id !== id));
+    },
+    [setDailyReports]
+  );
+
+  const handleAddStock = useCallback(
+    (item: Omit<MaterialStockItem, 'id' | 'updatedAt'>) => {
+      setStockItems((prev) => [
+        { ...item, id: crypto.randomUUID(), updatedAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setStockItems]
+  );
+
+  const handleUpdateStockQty = useCallback(
+    (id: string, nextQty: number) => {
+      setStockItems((prev) =>
+        prev.map((it) =>
+          it.id === id ? { ...it, qty: nextQty, updatedAt: Date.now() } : it
+        )
+      );
+    },
+    [setStockItems]
+  );
+
+  const handleDeleteStock = useCallback(
+    (id: string) => {
+      setStockItems((prev) => prev.filter((it) => it.id !== id));
+    },
+    [setStockItems]
+  );
+
+  const handleAddSubContract = useCallback(
+    (item: Omit<SubContractItem, 'id' | 'createdAt'>) => {
+      setSubContracts((prev) => [
+        { ...item, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setSubContracts]
+  );
+
+  const handleUpdateSubContract = useCallback(
+    (id: string, patch: Partial<SubContractItem>) => {
+      setSubContracts((prev) =>
+        prev.map((sc) => (sc.id === id ? { ...sc, ...patch } : sc))
+      );
+    },
+    [setSubContracts]
+  );
+
+  const handleDeleteSubContract = useCallback(
+    (id: string) => {
+      setSubContracts((prev) => prev.filter((sc) => sc.id !== id));
+    },
+    [setSubContracts]
+  );
+
+  const handleAddSitePhoto = useCallback(
+    (item: Omit<SitePhotoItem, 'id' | 'createdAt'>) => {
+      setSitePhotos((prev) => [
+        { ...item, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ].slice(0, 60));
+    },
+    [setSitePhotos]
+  );
+
+  const handleDeleteSitePhoto = useCallback(
+    (id: string) => {
+      setSitePhotos((prev) => prev.filter((p) => p.id !== id));
+    },
+    [setSitePhotos]
+  );
+
+  const handleAddSnag = useCallback(
+    (item: Omit<SnagItem, 'id' | 'createdAt'>) => {
+      setSnags((prev) => [
+        { ...item, id: crypto.randomUUID(), createdAt: Date.now() },
+        ...prev,
+      ]);
+    },
+    [setSnags]
+  );
+
+  const handleToggleSnag = useCallback(
+    (id: string) => {
+      setSnags((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, done: !s.done } : s))
+      );
+    },
+    [setSnags]
+  );
+
+  const handleDeleteSnag = useCallback(
+    (id: string) => {
+      setSnags((prev) => prev.filter((s) => s.id !== id));
+    },
+    [setSnags]
+  );
+
+  const executeOfflineLocalCommand = useCallback(
+    (rawText: string): string | null => {
+      const cmd = tryParseOfflineCommand(
+        rawText,
+        contactsRef.current,
+        callLogsRef.current,
+        deviceState
+      );
+      if (!cmd) return null;
+      if (cmd.kind === 'set_alarm') {
+        const hhmm = `${String(cmd.hour).padStart(2, '0')}:${String(cmd.minute).padStart(2, '0')}`;
+        handleAddAlarm({ label: cmd.label, kind: 'alarm', timeHHMM: hhmm });
+      } else if (cmd.kind === 'set_timer') {
+        handleAddTimer(cmd.seconds, cmd.label);
+      } else if (cmd.kind === 'torch') {
+        void setDeviceTorch(cmd.enabled).then(() => handleRefreshDeviceState());
+      } else if (cmd.kind === 'volume') {
+        void setDeviceVolume(cmd.percent).then(() => handleRefreshDeviceState());
+      } else if (cmd.kind === 'brightness') {
+        void setDeviceBrightness(cmd.percent).then(() => handleRefreshDeviceState());
+      } else if (cmd.kind === 'ringer') {
+        void setDeviceRingerMode(cmd.mode).then(() => handleRefreshDeviceState());
+      } else if (cmd.kind === 'expense') {
+        handleAddExpense({
+          amount: cmd.amount,
+          type: cmd.entryType,
+          category: cmd.category,
+          note: cmd.title,
+          dateIso: localTodayIso(),
+        });
+      } else if (cmd.kind === 'call') {
+        void executeDirectPhoneCall(cmd.phoneNumber);
+      }
+      return cmd.reply;
+    },
+    [
+      deviceState,
+      handleAddAlarm,
+      handleAddExpense,
+      handleAddTimer,
+      handleRefreshDeviceState,
+    ]
+  );
+
+  const handleUpdateWakeWord = useCallback(
+    (enabled: boolean, phrase: string) => {
+      const cleanPhrase = phrase.trim() || 'Hey Jarvis';
+      setProfile((prev) => ({
+        ...prev,
+        wakeWordEnabled: enabled,
+        wakeWordPhrase: cleanPhrase,
+      }));
+    },
+    [setProfile]
+  );
+
+  const handleSpeakQuick = useCallback(
+    async (text: string) => {
+      const clean = text.trim().slice(0, 1200);
+      if (!clean) return;
+      try {
+        const res = await apiFetch('/api/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: clean, voiceName: profile.voiceName || 'Charon' }),
+        });
+        if (res.ok) {
+          const data = (await res.json()) as {
+            audioBase64?: string;
+            mimeType?: string;
+            fallback?: string;
+          };
+          if (data.audioBase64 && data.fallback !== 'browser_tts') {
+            const audio = new Audio(
+              `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`
+            );
+            await audio.play();
+            return;
+          }
+        }
+      } catch {
+        // Fallback to browser TTS
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(clean);
+          utter.lang = /[\u0900-\u097F]/.test(clean) ? 'hi-IN' : 'en-IN';
+          window.speechSynthesis.speak(utter);
+        } catch {
+          // Ignore TTS error
+        }
+      }
+    },
+    [profile.voiceName]
+  );
+
+  const handleCloudPush = useCallback(async () => {
+    setCloudSyncBusy(true);
+    setCloudSyncMessage(null);
+    try {
+      const res = await pushAllToCloud({
+        profile,
+        tasks,
+        notes,
+        memories,
+        expenses,
+        alarms,
+        conversations,
+      });
+      setCloudLastSyncedAt(res.syncedAt);
+      setCloudSyncMessage(`Synced ${res.pushedCount} items to cloud.`);
+    } catch (err) {
+      setCloudSyncMessage(
+        err instanceof Error ? err.message : 'Cloud sync failed.'
+      );
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [profile, tasks, notes, memories, expenses, alarms, conversations, setCloudLastSyncedAt]);
+
+  const handleCloudPull = useCallback(async () => {
+    setCloudSyncBusy(true);
+    setCloudSyncMessage(null);
+    try {
+      const pulled = await pullAllFromCloud();
+      if (pulled.profile) {
+        setProfile((prev) => ({ ...prev, ...pulled.profile }));
+      }
+      if (pulled.tasks.length > 0) setTasks(pulled.tasks);
+      if (pulled.notes.length > 0) setNotes(pulled.notes);
+      if (pulled.memories.length > 0) setMemories(pulled.memories);
+      if (pulled.expenses.length > 0) setExpenses(pulled.expenses);
+      if (pulled.alarms.length > 0) setAlarms(pulled.alarms);
+      if (pulled.conversations.length > 0) setConversations(pulled.conversations);
+      setCloudLastSyncedAt(Date.now());
+      setCloudSyncMessage(`Restored ${pulled.pulledCount} items from cloud.`);
+    } catch (err) {
+      setCloudSyncMessage(
+        err instanceof Error ? err.message : 'Cloud restore failed.'
+      );
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, [setProfile, setTasks, setNotes, setMemories, setExpenses, setAlarms, setConversations, setCloudLastSyncedAt]);
+
+  const handleCloudSignIn = useCallback(async () => {
+    setCloudSyncBusy(true);
+    setCloudSyncMessage(null);
+    try {
+      const { user } = await googleSignIn();
+      setCloudUserEmail(user.email || user.displayName || 'Signed in');
+      setCloudSyncMessage('Signed in with Google. Tap Sync Now or Restore.');
+    } catch (err) {
+      setCloudSyncMessage(
+        err instanceof Error ? err.message : 'Google sign-in failed.'
+      );
+    } finally {
+      setCloudSyncBusy(false);
+    }
+  }, []);
+
+  const handleCloudSignOut = useCallback(async () => {
+    try {
+      await logoutGoogle();
+      setCloudUserEmail(null);
+      setCloudSyncMessage('Signed out.');
+    } catch (err) {
+      setCloudSyncMessage(
+        err instanceof Error ? err.message : 'Sign-out failed.'
+      );
+    }
+  }, []);
+
+  // Firebase Auth listener for Cloud Sync status
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (user) => {
+      setCloudUserEmail(user ? user.email || user.displayName || 'Signed in' : null);
+    });
+    return () => unsub();
+  }, []);
+
+  // 1-second tick for in-app Alarms & Countdown Timers
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setTimers((prev) => {
+        let changed = false;
+        const next = prev.map((t) => {
+          if (!t.running) return t;
+          const rem = Math.max(0, Math.ceil((t.endAt - now) / 1000));
+          if (rem !== t.remainingSec) changed = true;
+          if (rem <= 0) {
+            changed = true;
+            playAlarmChime();
+            void showBrowserNotification('JARVIS Timer Done', t.label);
+            setActiveAlarmAlert({ id: t.id, label: t.label, kind: 'timer' });
+            return { ...t, remainingSec: 0, running: false, finished: true };
+          }
+          return { ...t, remainingSec: rem };
+        });
+        return changed ? next : prev;
+      });
+
+      setAlarms((prev) => {
+        let changed = false;
+        const next = prev.map((a) => {
+          if (!a.enabled) return a;
+          if (a.triggerAt <= now && (!a.firedAt || a.firedAt < a.triggerAt)) {
+            changed = true;
+            playAlarmChime();
+            void showBrowserNotification(
+              a.kind === 'reminder' ? 'JARVIS Reminder' : 'JARVIS Alarm',
+              a.label
+            );
+            setActiveAlarmAlert({ id: a.id, label: a.label, kind: a.kind });
+            if (a.repeatDaily && a.timeHHMM) {
+              const nextTrigger = computeNextTriggerFromHHMM(a.timeHHMM);
+              const updated = { ...a, triggerAt: nextTrigger, firedAt: now };
+              void scheduleNativeAlarm(updated);
+              return updated;
+            }
+            return { ...a, enabled: false, firedAt: now };
+          }
+          return a;
+        });
+        return changed ? next : prev;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [setAlarms]);
+
+  // Android Home Screen Widget & Quick Settings Tile launch action hook
+  useEffect(() => {
+    const checkPendingAction = async () => {
+      const action = await consumePendingWidgetAction();
+      if (!action) return;
+      if (action === 'voice') {
+        setActiveView('voice');
+      } else if (action === 'hisab') {
+        setActiveView('hisab');
+      } else if (action === 'torch') {
+        void setDeviceTorch(!deviceState.torchOn).then(() =>
+          handleRefreshDeviceState()
+        );
+      }
+    };
+    void checkPendingAction();
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkPendingAction();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, [deviceState.torchOn, handleRefreshDeviceState]);
+
+  // Location-Based Reminders (Geofencing) Haversine check
+  useEffect(() => {
+    if (!currentLocation || geofences.length === 0) return;
+    const now = Date.now();
+    const COOLDOWN_MS = 10 * 60_000;
+    let changed = false;
+    const next = geofences.map((g) => {
+      if (!g.enabled) return g;
+      const dist = distanceMeters(
+        currentLocation.lat,
+        currentLocation.lng,
+        g.lat,
+        g.lng
+      );
+      const isInside = dist <= g.radiusMeters;
+      const wasInside = Boolean(g.wasInside);
+      const shouldFire =
+        (g.triggerOn === 'enter' && isInside && !wasInside) ||
+        (g.triggerOn === 'exit' && !isInside && wasInside);
+      const cooldownOk = !g.lastTriggeredAt || now - g.lastTriggeredAt > COOLDOWN_MS;
+      if (shouldFire && cooldownOk) {
+        changed = true;
+        playAlarmChime();
+        void showBrowserNotification('JARVIS Location Reminder', g.label);
+        setActiveAlarmAlert({ id: g.id, label: g.label, kind: 'reminder' });
+        void scheduleNativeAlarm({
+          id: `geo_${g.id}`,
+          label: g.label,
+          kind: 'reminder',
+          triggerAt: now + 1000,
+          enabled: true,
+          createdAt: now,
+        });
+        return { ...g, wasInside: isInside, lastTriggeredAt: now };
+      }
+      if (isInside !== wasInside) {
+        changed = true;
+        return { ...g, wasInside: isInside };
+      }
+      return g;
+    });
+    if (changed) {
+      setGeofences(next);
+    }
+  }, [currentLocation, geofences, setGeofences]);
+
+  // Custom Wake Word lifecycle (pauses while Live Voice is active)
+  useEffect(() => {
+    if (!profile.wakeWordEnabled) {
+      wakeWordRef.current?.stop();
+      wakeWordRef.current = null;
+      setWakeWordListening(false);
+      setWakeWordError(null);
+      return;
+    }
+
+    const controller = new WakeWordController({
+      phrase: profile.wakeWordPhrase || 'Hey Jarvis',
+      onWake: (command) => {
+        playAlarmChime();
+        if (command) {
+          setActiveView('chat');
+          void handleSendMessage(command, [], {
+            useWebSearch: false,
+            thinkingMode: 'fast',
+          });
+        } else {
+          setActiveView('voice');
+        }
+      },
+      onStatus: (listening, err) => {
+        setWakeWordListening(listening);
+        if (err) setWakeWordError(err);
+        else if (listening) setWakeWordError(null);
+      },
+    });
+    wakeWordRef.current = controller;
+    controller.start();
+
+    return () => {
+      controller.stop();
+      wakeWordRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.wakeWordEnabled, profile.wakeWordPhrase]);
+
+  useEffect(() => {
+    const ctrl = wakeWordRef.current;
+    if (!ctrl) return;
+    if (
+      voiceHudState.status === 'active' ||
+      voiceHudState.status === 'connecting' ||
+      activeView === 'voice'
+    ) {
+      ctrl.pause();
+    } else {
+      ctrl.resume();
+    }
+  }, [voiceHudState.status, activeView]);
 
   const handleSearchPhotos = async (
     query: string,
@@ -4744,6 +6000,21 @@ export default function App() {
     abortControllerRef.current = controller;
     setIsGenerating(true);
 
+    // Offline Mode: run local Hinglish/English command router immediately if offline
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const localReply = executeOfflineLocalCommand(text);
+      updateAssistantMessage((m) => ({
+        ...m,
+        content:
+          localReply ||
+          'Offline mode: Internet band hai. Main offline alarm, timer, torch, volume, brightness, ringer, battery, time/date, hisab aur cached contact calls chala sakta hu.',
+        isStreaming: false,
+      }));
+      setIsGenerating(false);
+      abortControllerRef.current = null;
+      return;
+    }
+
     try {
       const payloadMessages = [...historyBeforeTurn, userMessage].map((m) => ({
         role: m.role,
@@ -5010,17 +6281,27 @@ export default function App() {
           isStreaming: false,
         }));
       } else {
-        const errMsg =
-          err instanceof Error
-            ? err.message
-            : 'Failed to reach assistant server.';
-        recordJarvisIncident({ source: 'api', message: errMsg });
-        updateAssistantMessage((m) => ({
-          ...m,
-          content: errMsg,
-          isError: true,
-          isStreaming: false,
-        }));
+        const offlineFallback = executeOfflineLocalCommand(text);
+        if (offlineFallback) {
+          updateAssistantMessage((m) => ({
+            ...m,
+            content: `${offlineFallback}\n\n(Server offline tha, isliye local mode se turant chala diya.)`,
+            isError: false,
+            isStreaming: false,
+          }));
+        } else {
+          const errMsg =
+            err instanceof Error
+              ? err.message
+              : 'Failed to reach assistant server.';
+          recordJarvisIncident({ source: 'api', message: errMsg });
+          updateAssistantMessage((m) => ({
+            ...m,
+            content: errMsg,
+            isError: true,
+            isStreaming: false,
+          }));
+        }
       }
     } finally {
       setIsGenerating(false);
@@ -5079,9 +6360,19 @@ export default function App() {
                       ? 'Google Workspace'
                       : activeView === 'workspace'
                         ? 'Tasks & Notes'
-                        : activeView === 'permissions'
-                          ? 'Security & Permissions'
-                          : 'Memory & Persona';
+                        : activeView === 'hub'
+                          ? 'Jarvis Hub · Live'
+                          : activeView === 'hisab'
+                            ? 'Daily Hisab Tracker'
+                            : activeView === 'docs'
+                              ? 'Docs & Translator'
+                              : activeView === 'life'
+                                ? 'Life, Vault & Study'
+                                : activeView === 'contractor'
+                                  ? 'Interior Sites & Billing'
+                                  : activeView === 'permissions'
+                                    ? 'Security & Permissions'
+                                    : 'Memory & Persona';
 
   const googleWorkspaceSnapshot: GoogleWorkspaceSnapshot | undefined =
     !needsGoogleAuth
@@ -5588,6 +6879,200 @@ export default function App() {
             onAskAiDiagnosis={() => void runAiRootCauseDiagnosis()}
             onClearIncidents={clearJarvisIncidents}
           />
+        )}
+
+        {activeView === 'hub' && (
+          <HubView
+            profile={profile}
+            currentLocation={currentLocation}
+            alarms={alarms}
+            timers={timers}
+            deviceState={deviceState}
+            notifications={deviceNotifications}
+            wakeWordListening={wakeWordListening}
+            wakeWordError={wakeWordError}
+            cloudUserEmail={cloudUserEmail}
+            cloudSyncBusy={cloudSyncBusy}
+            cloudLastSyncedAt={cloudLastSyncedAt}
+            cloudSyncMessage={cloudSyncMessage}
+            preferredSubTab={hubSubTab}
+            onAddAlarm={handleAddAlarm}
+            onToggleAlarm={handleToggleAlarm}
+            onDeleteAlarm={handleDeleteAlarm}
+            onOpenSystemAlarm={(timeHHMM, label) => {
+              const [h, m] = timeHHMM.split(':').map(Number);
+              void openAndroidSystemAlarm(h || 7, m || 0, label);
+            }}
+            onAddTimer={handleAddTimer}
+            onToggleTimer={handleToggleTimer}
+            onResetTimer={handleResetTimer}
+            onDeleteTimer={handleDeleteTimer}
+            onOpenExactAlarmSettings={() => void openExactAlarmPermissionSettings()}
+            onRefreshDeviceState={() => void handleRefreshDeviceState()}
+            onToggleTorch={() => {
+              void setDeviceTorch(!deviceState.torchOn).then(() =>
+                handleRefreshDeviceState()
+              );
+            }}
+            onSetVolume={(pct) => {
+              setDeviceState((prev) => ({ ...prev, volumePct: pct }));
+              void setDeviceVolume(pct);
+            }}
+            onSetBrightness={(pct) => {
+              setDeviceState((prev) => ({ ...prev, brightnessPct: pct }));
+              void setDeviceBrightness(pct);
+            }}
+            onSetRingerMode={(mode) => {
+              void setDeviceRingerMode(mode).then(() => handleRefreshDeviceState());
+            }}
+            onOpenSettings={(sec) => void openDeviceSettings(sec)}
+            onRefreshNotifications={() => void handleRefreshNotifications()}
+            onOpenNotificationAccess={() => void openNotificationAccessSettings()}
+            onReplyNotification={handleReplyNotification}
+            onClearNotifications={() => {
+              void clearStoredNotifications().then(() => setDeviceNotifications([]));
+            }}
+            onUpdateWakeWord={handleUpdateWakeWord}
+            onCloudSignIn={() => void handleCloudSignIn()}
+            onCloudSignOut={() => void handleCloudSignOut()}
+            onCloudPush={() => void handleCloudPush()}
+            onCloudPull={() => void handleCloudPull()}
+            onSpeakText={(txt) => void handleSpeakQuick(txt)}
+            onRequestLocation={() => {
+              setActiveView('location');
+            }}
+          />
+        )}
+
+        {activeView === 'hisab' && (
+          <HisabView
+            expenses={expenses}
+            onAddExpense={handleAddExpense}
+            onDeleteExpense={handleDeleteExpense}
+          />
+        )}
+
+        {activeView === 'docs' && (
+          <DocsTranslatorView onSpeakText={(txt) => void handleSpeakQuick(txt)} />
+        )}
+
+        {activeView === 'life' && (
+          <LifeView
+            activeSubTab={lifeSubTab}
+            onSubTabChange={setLifeSubTab}
+            habits={habits}
+            onAddHabit={handleAddHabit}
+            onIncrementHabit={handleIncrementHabit}
+            onDeleteHabit={handleDeleteHabit}
+            onAddAlarm={(label, timeHHMM) =>
+              handleAddAlarm({ label, kind: 'alarm', timeHHMM, repeatDaily: true })
+            }
+            geofences={geofences}
+            currentLocation={currentLocation}
+            onRefreshLocation={() => void refreshCurrentLocation()}
+            onAddGeofence={handleAddGeofence}
+            onToggleGeofence={handleToggleGeofence}
+            onDeleteGeofence={handleDeleteGeofence}
+            callSummaries={callSummaries}
+            onAddCallSummary={handleAddCallSummary}
+            onDeleteCallSummary={handleDeleteCallSummary}
+            onAddTask={(title, notes) => handleAddTask(title, 'medium', notes)}
+            deviceNotifications={deviceNotifications}
+            dismissedUpiIds={dismissedUpiIds}
+            onDismissUpiId={handleDismissUpiId}
+            onAddExpense={handleAddExpense}
+            onSpeak={(txt) => void handleSpeakQuick(txt)}
+          />
+        )}
+
+        {activeView === 'contractor' && (
+          <ContractorView
+            activeSubTab={contractorSubTab}
+            onSubTabChange={setContractorSubTab}
+            sites={contractorSites}
+            siteExpenses={siteExpenses}
+            onAddSite={handleAddSite}
+            onUpdateSite={handleUpdateSite}
+            onDeleteSite={handleDeleteSite}
+            onAddSiteExpense={handleAddSiteExpense}
+            onDeleteSiteExpense={handleDeleteSiteExpense}
+            onAddExpenseToHisab={handleAddExpense}
+            workers={contractorWorkers}
+            hazriRecords={hazriRecords}
+            onAddWorker={handleAddWorker}
+            onDeleteWorker={handleDeleteWorker}
+            onUpsertHazri={handleUpsertHazri}
+            businessProfile={businessProfile}
+            onSaveBusinessProfile={setBusinessProfile}
+            draftQuoteItems={draftQuoteItems}
+            onChangeDraftQuoteItems={setDraftQuoteItems}
+            quotations={contractorQuotes}
+            onSaveQuotation={handleSaveQuotation}
+            onDeleteQuotation={handleDeleteQuotation}
+            measurements={measurements}
+            onAddMeasurement={handleAddMeasurement}
+            onDeleteMeasurement={handleDeleteMeasurement}
+            dues={contractorDues}
+            onAddDue={handleAddDue}
+            onUpdateDue={handleUpdateDue}
+            onDeleteDue={handleDeleteDue}
+            dailyReports={dailyReports}
+            onAddDailyReport={handleAddDailyReport}
+            onDeleteDailyReport={handleDeleteDailyReport}
+            stockItems={stockItems}
+            onAddStock={handleAddStock}
+            onUpdateStockQty={handleUpdateStockQty}
+            onDeleteStock={handleDeleteStock}
+            subContracts={subContracts}
+            onAddSubContract={handleAddSubContract}
+            onUpdateSubContract={handleUpdateSubContract}
+            onDeleteSubContract={handleDeleteSubContract}
+            sitePhotos={sitePhotos}
+            onAddSitePhoto={handleAddSitePhoto}
+            onDeleteSitePhoto={handleDeleteSitePhoto}
+            snags={snags}
+            onAddSnag={handleAddSnag}
+            onToggleSnag={handleToggleSnag}
+            onDeleteSnag={handleDeleteSnag}
+          />
+        )}
+
+        {activeAlarmAlert && (
+          <div className="fixed top-14 left-1/2 -translate-x-1/2 z-50 w-[92%] max-w-md p-3 rounded-xl bg-sky-600 text-white shadow-xl border border-sky-300/60 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] uppercase tracking-wider opacity-85">
+                {activeAlarmAlert.kind}
+              </p>
+              <p className="text-sm font-semibold truncate">
+                {activeAlarmAlert.label}
+              </p>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeAlarmAlert.kind !== 'timer' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleAddAlarm({
+                      label: `${activeAlarmAlert.label} (Snooze)`,
+                      kind: 'reminder',
+                      minutesFromNow: 5,
+                    });
+                    setActiveAlarmAlert(null);
+                  }}
+                  className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-xs font-medium"
+                >
+                  +5m
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setActiveAlarmAlert(null)}
+                className="px-2.5 py-1 rounded-lg bg-white text-sky-700 text-xs font-semibold"
+              >
+                Stop
+              </button>
+            </div>
+          </div>
         )}
 
         {/* Bottom HUD Dock: Live Voice Strip + Workspace View Tabs */}

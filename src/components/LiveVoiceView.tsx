@@ -869,43 +869,60 @@ export function LiveVoiceView({
 
   const probeBackendHealth = async (contextLabel?: string): Promise<boolean> => {
     const activeBase = getBackendBaseUrl() || window.location.origin;
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => controller.abort(), 5000);
-    try {
-      const resp = await apiFetch('/api/health', {
-        cache: 'no-store',
-        signal: controller.signal,
-      });
-      if (resp.ok) {
-        setBackendUnreachable(false);
-        return true;
+    const isManual = contextLabel === 'manual-test';
+    const maxAttempts = isManual ? 1 : 2;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timeoutMs = attempt === 1 ? 7000 : 12000;
+      const timer = window.setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resp = await apiFetch('/api/health', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (resp.ok) {
+          setBackendUnreachable(false);
+          setErrorMsg(null);
+          return true;
+        }
+        // Free-tier hosts like Render return 502/503 briefly while waking up.
+        if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < maxAttempts) {
+          setErrorMsg('JARVIS server start ho raha hai... auto-connecting...');
+          await new Promise((r) => window.setTimeout(r, 2500));
+          continue;
+        }
+        setBackendUnreachable(true);
+        const detail =
+          resp.status === 502 || resp.status === 503 || resp.status === 504
+            ? 'JARVIS server abhi sleep mode se jaag raha hai (502/503). 20-30 second baad Retry dabayein.'
+            : resp.status === 404
+              ? `JARVIS voice server (${activeBase}) offline hai (HTTP 404).`
+              : resp.status === 401 || resp.status === 403 || resp.type === 'opaqueredirect'
+                ? 'JARVIS server ko login/authorization chahiye.'
+                : `JARVIS voice server returned HTTP ${resp.status}.`;
+        setErrorMsg(detail);
+        return false;
+      } catch (err) {
+        if (attempt < maxAttempts) {
+          setErrorMsg('JARVIS server se auto-connect ho raha hai...');
+          await new Promise((r) => window.setTimeout(r, 2000));
+          continue;
+        }
+        setBackendUnreachable(true);
+        const reason =
+          contextLabel === 'timeout' || (err instanceof Error && err.name === 'AbortError')
+            ? 'wake up hone mein time le raha hai'
+            : 'abhi connect nahi ho pa raha';
+        setErrorMsg(
+          `JARVIS server ${reason}. Internet check karein ya Retry dabayein.`
+        );
+        return false;
+      } finally {
+        window.clearTimeout(timer);
       }
-      setBackendUnreachable(true);
-      setShowServerConfig(true);
-      const detail =
-        resp.status === 404
-          ? `JARVIS voice server (${activeBase}) is offline or not published (HTTP 404). Host/publish your backend or enter a live Server URL below.`
-          : resp.status === 401 || resp.status === 403 || resp.type === 'opaqueredirect'
-            ? `JARVIS voice server (${activeBase}) requires login/authorization (HTTP ${resp.status || 302}). Enter a publicly reachable Server URL below.`
-            : `JARVIS voice server (${activeBase}) returned HTTP ${resp.status}.`;
-      setErrorMsg(detail);
-      return false;
-    } catch (err) {
-      setBackendUnreachable(true);
-      setShowServerConfig(true);
-      const reason =
-        contextLabel === 'timeout'
-          ? 'timed out'
-          : err instanceof Error && err.name === 'AbortError'
-            ? 'timed out'
-            : 'is unreachable';
-      setErrorMsg(
-        `JARVIS voice server (${activeBase}) ${reason}. Check your internet connection or set a reachable Server URL below.`
-      );
-      return false;
-    } finally {
-      window.clearTimeout(timer);
     }
+    return false;
   };
 
   const MAX_AUTO_RECONNECT = 3;
@@ -1758,10 +1775,36 @@ export function LiveVoiceView({
           {errorMsg && (
             <div className="w-full max-w-xl px-4 py-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/30 text-xs text-red-700 dark:text-red-300 space-y-2">
               <p>{errorMsg}</p>
+              {backendUnreachable && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setErrorMsg('Reconnecting to JARVIS server...');
+                      const ok = await probeBackendHealth('retry');
+                      if (ok) {
+                        reconnectAttemptRef.current = 0;
+                        void startVoiceSession(undefined, false, true, true);
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-medium"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>Retry Connect</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowServerConfig((v) => !v)}
+                    className="text-[11px] underline text-zinc-600 dark:text-zinc-300 hover:text-sky-400"
+                  >
+                    {showServerConfig ? 'Hide server settings' : 'Advanced: Change server'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
-          {(showServerConfig || backendUnreachable) && (
+          {showServerConfig && (
             <div className="w-full max-w-xl p-3.5 rounded-xl border border-sky-500/35 bg-white dark:bg-[#09101B]/95 text-xs space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 font-semibold text-sky-700 dark:text-sky-300">

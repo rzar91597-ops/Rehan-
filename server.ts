@@ -1030,6 +1030,221 @@ const toolDeclarations: FunctionDeclaration[] = [
       properties: {},
     },
   },
+  {
+    name: 'set_alarm',
+    description:
+      'Set an alarm on the user device (Android AlarmManager + in-app alert). Call when user asks "Subah 7 baje ka alarm lagao", "Set alarm for 6:30 AM".',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        timeHHMM: {
+          type: Type.STRING,
+          description: '24-hour time in HH:MM format, e.g. "07:00" or "21:30".',
+        },
+        label: {
+          type: Type.STRING,
+          description: 'Short label for the alarm, e.g. "Morning Wake Up".',
+        },
+        repeatDaily: {
+          type: Type.BOOLEAN,
+          description: 'Whether to repeat daily.',
+        },
+      },
+      required: ['timeHHMM'],
+    },
+  },
+  {
+    name: 'set_timer',
+    description:
+      'Start a countdown timer (e.g. "5 minute ka timer lagao", "Set timer for 90 seconds").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        minutes: {
+          type: Type.NUMBER,
+          description: 'Duration in minutes.',
+        },
+        seconds: {
+          type: Type.NUMBER,
+          description: 'Duration in seconds (added to minutes if both provided).',
+        },
+        label: {
+          type: Type.STRING,
+          description: 'Label for the timer, e.g. "Tea", "Workout".',
+        },
+      },
+    },
+  },
+  {
+    name: 'set_reminder',
+    description:
+      'Schedule a reminder notification (e.g. "20 minute baad paani peene ki yaad dilao", "Remind me at 18:00 to call Raj").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        label: {
+          type: Type.STRING,
+          description: 'What to remind the user about.',
+        },
+        minutesFromNow: {
+          type: Type.NUMBER,
+          description: 'Minutes from now until reminder fires.',
+        },
+        timeHHMM: {
+          type: Type.STRING,
+          description: 'Optional 24-hour time HH:MM for the reminder.',
+        },
+      },
+      required: ['label'],
+    },
+  },
+  {
+    name: 'read_notifications',
+    description:
+      'Read recent Android phone notifications (WhatsApp, SMS, Gmail, bank alerts, etc.) and open the Notification Reader panel.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        appFilter: {
+          type: Type.STRING,
+          description: 'Optional app name filter like "WhatsApp", "SMS", "Gmail".',
+        },
+        limit: {
+          type: Type.NUMBER,
+          description: 'Maximum notifications to inspect (default 10).',
+        },
+      },
+    },
+  },
+  {
+    name: 'reply_notification',
+    description:
+      'Send a quick reply directly to a recent replyable Android notification (like WhatsApp or SMS).',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: 'Sender name, title keyword, or app name of the notification to reply to.',
+        },
+        message: {
+          type: Type.STRING,
+          description: 'Reply message text to send.',
+        },
+      },
+      required: ['query', 'message'],
+    },
+  },
+  {
+    name: 'device_control',
+    description:
+      'Control Android phone hardware or open system settings: flashlight/torch on/off, volume %, brightness %, ringer mode (normal/vibrate/silent), battery status, Wi-Fi/Bluetooth/Display/Sound/Battery/DND settings.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description:
+            'One of: torch_on, torch_off, set_volume, set_brightness, ringer_normal, ringer_vibrate, ringer_silent, get_battery, open_wifi_settings, open_bluetooth_settings, open_display_settings, open_sound_settings, open_battery_settings, open_dnd_settings.',
+        },
+        value: {
+          type: Type.NUMBER,
+          description: 'Optional numeric percentage (0-100) for set_volume or set_brightness.',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'get_weather_briefing',
+    description:
+      'Fetch live weather forecast, news headlines, and cricket/sports updates for a city and topic.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        city: {
+          type: Type.STRING,
+          description: 'City name for weather (defaults to user location city or Delhi).',
+        },
+        topic: {
+          type: Type.STRING,
+          description: 'News topic: "india", "cricket", "tech", "business", "world", or "sports".',
+        },
+      },
+    },
+  },
+  {
+    name: 'manage_expense',
+    description:
+      'Track daily expenses and income (Hisab ledger): add an expense or income entry, delete an entry, or view summary.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description: 'One of: add, summary, delete.',
+        },
+        amount: {
+          type: Type.NUMBER,
+          description: 'Amount in INR (Rs). Required when action is add.',
+        },
+        type: {
+          type: Type.STRING,
+          description: 'Either "expense" or "income".',
+        },
+        category: {
+          type: Type.STRING,
+          description: 'Category like Food, Travel, Bills, Shopping, Health, Salary, Business, Other.',
+        },
+        note: {
+          type: Type.STRING,
+          description: 'Short description of the expense or income.',
+        },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'translate_text',
+    description:
+      'Translate text between Hindi, English, Hinglish, Urdu, Bengali, Tamil, or any requested language, including natural transliteration.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        text: {
+          type: Type.STRING,
+          description: 'Text to translate.',
+        },
+        sourceLang: {
+          type: Type.STRING,
+          description: 'Source language (or "Auto").',
+        },
+        targetLang: {
+          type: Type.STRING,
+          description: 'Target language, e.g. "Hindi", "English", "Hinglish".',
+        },
+      },
+      required: ['text', 'targetLang'],
+    },
+  },
+  {
+    name: 'toggle_wake_word',
+    description:
+      'Enable, disable, or change the custom wake word phrase ("Hey Jarvis").',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        enabled: {
+          type: Type.BOOLEAN,
+          description: 'Whether wake word detection should be active.',
+        },
+        phrase: {
+          type: Type.STRING,
+          description: 'Optional custom wake phrase, e.g. "Hey Jarvis".',
+        },
+      },
+    },
+  },
 ];
 
 interface IncomingAttachment {
@@ -1588,10 +1803,15 @@ function buildSystemInstruction(
       ? '- Owner Voice Lock is STRICTLY ENFORCED: Audio commands are biometrically filtered so you only receive and speak back to the verified owner. Never execute or reply to third-party voices.'
       : '',
     '- Create/manage tasks & notes with `create_task`, `complete_task`, `delete_task`, `save_note`, `delete_note`.',
-    '- Use `set_app_control` to switch light/dark theme or open chat, voice, music, vision, location, home, apps, calls, google, workspace, memory, or permissions view if requested.',
+    '- Use `set_app_control` to switch light/dark theme or open chat, voice, music, vision, location, home, apps, calls, google, workspace, memory, permissions, hub, hisab, or docs view if requested.',
     '- Current GPS Location (`get_current_location`): Whenever the user asks where they are ("Mai kahan hoon?", "Where am I?", "Meri current location batao", "Mera address kya hai?") or asks for nearby hospitals/ATMs/petrol pumps/restaurants, ALWAYS call `get_current_location` (`refresh: true`) and answer clearly using the Live User GPS Location details (street, area, city, state, pincode, accuracy). Never fabricate or guess an address when GPS coordinates are unavailable.',
     '- Current Time & Date (`get_current_time`): Whenever the user asks for the current time, date, or day ("Time kya hua hai?", "Abhi kitne baje hain?", "What time is it?", "Aaj kya date hai?"), ALWAYS call `get_current_time` so you give the exact up-to-the-second local time on their phone.',
     '- Calling Directly from Call Log (`place_call`): Whenever the user asks to call someone ("Mom ko call lagao", "Mere call log se call lagao", "Last call pe wapas call lagao", "Missed call ko call karo", "Call log se Rahul ko phone lagao"), call `place_call` immediately (set `preferCallLog: true` whenever they refer to call log / recent / missed / incoming / outgoing calls). It reads the live Android Call Log and places the call directly.',
+    '- Alarms, Timers & Reminders: Call `set_alarm` (24-hour HH:MM), `set_timer` (minutes/seconds), or `set_reminder` whenever the user asks for wake-up alarms, countdowns, or reminders.',
+    '- Notifications & Phone Controls: Use `read_notifications` / `reply_notification` for Android notifications (WhatsApp/SMS/alerts) and `device_control` for flashlight/torch, volume, brightness, ringer mode (normal/vibrate/silent), battery status, or opening Wi-Fi/Bluetooth/Display/Sound/Battery/DND settings.',
+    '- Weather, News & Cricket Briefing: Call `get_weather_briefing` whenever the user asks about mausam/weather, today news, or cricket/sports scores and headlines.',
+    '- Expense / Daily Hisab Tracker: Call `manage_expense` whenever the user tells you they spent or earned money (e.g., "Aaj 250 rupaye chai aur nashta pe kharch kiye", "5000 salary aayi", "Mera is mahine ka hisab batao").',
+    '- Live Translator & Wake Word: Call `translate_text` for instant Hindi/English/Hinglish translations and `toggle_wake_word` when asked to turn "Hey Jarvis" wake word on/off or change the wake phrase.',
     '- Use `schedule_calendar_event`, `send_email`, or `create_google_task` when the user asks to schedule a Google Calendar event, send a Gmail message, or add a Google Task (the app will ask the user to review and confirm before saving or sending).',
     '- Be honest about device limits: if a smart home device is not registered yet or needs a Home Assistant/MQTT/Webhook hub configured in the Home tab, say so clearly and offer to open the Home tab.',
     '- Use `generate_svg_image` whenever the user asks to generate, create, draw, design, or show custom artwork, illustrations, icons, logos, diagrams, charts, or SVG/PNG graphics.',
@@ -3641,6 +3861,132 @@ async function startServer() {
               status: 'ok',
               message: `Current local time is ${clock.formattedTime} on ${clock.formattedDate} (Timezone: ${clock.timeZoneLabel}).`,
             };
+          } else if (call.name === 'set_alarm') {
+            const timeHHMM = String(call.args.timeHHMM || '07:00');
+            const label = String(call.args.label || 'Jarvis Alarm');
+            toolResult = {
+              status: 'ok',
+              message: `Alarm scheduled for ${timeHHMM} (${label}).`,
+            };
+          } else if (call.name === 'set_timer') {
+            const mins = Number(call.args.minutes || 0);
+            const secs = Number(call.args.seconds || 0);
+            const total = Math.max(1, Math.round(mins * 60 + secs));
+            const label = String(call.args.label || 'Timer');
+            toolResult = {
+              status: 'ok',
+              message: `Countdown timer "${label}" started for ${total} seconds.`,
+            };
+          } else if (call.name === 'set_reminder') {
+            const label = String(call.args.label || 'Reminder');
+            toolResult = {
+              status: 'ok',
+              message: `Reminder scheduled: "${label}".`,
+            };
+          } else if (call.name === 'read_notifications') {
+            toolResult = {
+              status: 'ok',
+              message:
+                'Opening Notification Reader on the device to inspect recent notifications (requires Android Notification Access on APK).',
+            };
+          } else if (call.name === 'reply_notification') {
+            const query = String(call.args.query || '');
+            const message = String(call.args.message || '');
+            toolResult = {
+              status: 'ok',
+              message: `Dispatched quick reply "${message}" for notification matching "${query}".`,
+            };
+          } else if (call.name === 'device_control') {
+            const action = String(call.args.action || '');
+            const value =
+              call.args.value !== undefined ? Number(call.args.value) : undefined;
+            toolResult = {
+              status: 'ok',
+              message: `Executed device control "${action}"${value !== undefined && Number.isFinite(value) ? ` (${value}%)` : ''}.`,
+            };
+          } else if (call.name === 'get_weather_briefing') {
+            const city =
+              String(call.args.city || '').trim() ||
+              String(currentLocation?.city || '').trim() ||
+              'Delhi';
+            const topic = String(call.args.topic || 'india').trim() || 'india';
+            try {
+              const briefing = await buildBriefingData({
+                city,
+                topic,
+                includeSummary: false,
+                lat:
+                  !call.args.city && typeof currentLocation?.lat === 'number'
+                    ? currentLocation.lat
+                    : undefined,
+                lng:
+                  !call.args.city && typeof currentLocation?.lng === 'number'
+                    ? currentLocation.lng
+                    : undefined,
+              });
+              const topHeadlines = briefing.headlines
+                .slice(0, 5)
+                .map((h, i) => `${i + 1}. ${h.title}${h.source ? ` (${h.source})` : ''}`)
+                .join('\n');
+              const weatherLine = briefing.weather
+                ? `${briefing.weather.city}: ${briefing.weather.tempC}°C (feels ${briefing.weather.feelsLikeC}°C), ${briefing.weather.condition}, Humidity ${briefing.weather.humidityPct}%, Wind ${briefing.weather.windKmh} km/h.`
+                : 'Weather unavailable right now.';
+              toolResult = {
+                status: 'ok',
+                message: `Weather:\n${weatherLine}\n\nTop ${topic} headlines:\n${topHeadlines || 'No headlines returned.'}`,
+              };
+            } catch (err) {
+              toolResult = {
+                status: 'error',
+                message: `Failed to fetch live briefing: ${err instanceof Error ? err.message : 'unknown error'}`,
+              };
+            }
+          } else if (call.name === 'manage_expense') {
+            const action = String(call.args.action || 'summary');
+            const amount = Number(call.args.amount || 0);
+            const expType = String(call.args.type || 'expense');
+            const category = String(call.args.category || 'Other');
+            toolResult = {
+              status: 'ok',
+              message:
+                action === 'add'
+                  ? `Recorded ${expType} of ₹${amount} in ${category} (Hisab tracker).`
+                  : action === 'delete'
+                    ? 'Requested expense entry removal from Hisab tracker.'
+                    : 'Opened Hisab tracker summary.',
+            };
+          } else if (call.name === 'translate_text') {
+            const text = String(call.args.text || '');
+            const sourceLang = String(call.args.sourceLang || 'Auto');
+            const targetLang = String(call.args.targetLang || 'English');
+            try {
+              const translated = await translateTextWithGemini(
+                text,
+                sourceLang,
+                targetLang
+              );
+              emittedArgs = {
+                ...call.args,
+                translation: translated.translation,
+                transliteration: translated.transliteration,
+              };
+              toolResult = {
+                status: 'ok',
+                message: `Translation (${targetLang}): ${translated.translation}${translated.transliteration ? ` | Transliteration: ${translated.transliteration}` : ''}`,
+              };
+            } catch (err) {
+              toolResult = {
+                status: 'error',
+                message: `Translation failed: ${err instanceof Error ? err.message : 'unknown error'}`,
+              };
+            }
+          } else if (call.name === 'toggle_wake_word') {
+            const enabled = Boolean(call.args.enabled);
+            const phrase = call.args.phrase ? String(call.args.phrase) : undefined;
+            toolResult = {
+              status: 'ok',
+              message: `Wake word detection ${enabled ? 'enabled' : 'disabled'}${phrase ? ` (phrase: "${phrase}")` : ''}.`,
+            };
           }
 
           sendEvent({
@@ -3796,6 +4142,31 @@ async function startServer() {
     }
   });
 
+  const ttsCache = new Map<string, { audioBase64: string; mimeType: string; at: number }>();
+  let ttsCooldownUntilMs = 0;
+
+  function parseRetryDelaySeconds(err: unknown): number {
+    const raw = err instanceof Error ? err.message : String(err);
+    const match = /"retryDelay"\s*:\s*"(\d+)s"/.exec(raw);
+    if (match) {
+      const secs = Number(match[1]);
+      if (Number.isFinite(secs) && secs > 0) {
+        return Math.min(secs, 3600); // cap retry cooldown at 1h
+      }
+    }
+    return 600; // default 10m cooldown on 429
+  }
+
+  function isQuotaExhaustedError(err: unknown): boolean {
+    const raw = err instanceof Error ? err.message : String(err);
+    return (
+      raw.includes('RESOURCE_EXHAUSTED') ||
+      raw.includes('"code":429') ||
+      raw.includes('quota') ||
+      raw.includes('429')
+    );
+  }
+
   app.post('/api/tts', async (req, res) => {
     try {
       const { text, voiceName = 'Kore' } = req.body as {
@@ -3823,6 +4194,25 @@ async function startServer() {
 
       const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
       const selectedVoice = allowedVoices.includes(voiceName) ? voiceName : 'Kore';
+      const cacheKey = `${selectedVoice}:${cleanText}`;
+
+      const cached = ttsCache.get(cacheKey);
+      if (cached) {
+        res.json({ audioBase64: cached.audioBase64, mimeType: cached.mimeType, cached: true });
+        return;
+      }
+
+      const now = Date.now();
+      if (now < ttsCooldownUntilMs) {
+        const retryAfterSec = Math.max(1, Math.ceil((ttsCooldownUntilMs - now) / 1000));
+        res.json({
+          fallback: 'browser_tts',
+          rateLimited: true,
+          retryAfterSec,
+          message: 'Free-tier voice quota reached; using device voice.',
+        });
+        return;
+      }
 
       const speechAi = getSpeechAiClient();
       const synthTts = async (modelName: 'gemini-3.8-flash-lite-tts' | 'gemini-3.8-flash-tts') =>
@@ -3856,6 +4246,20 @@ async function startServer() {
         response = await synthTts('gemini-3.8-flash-lite-tts');
       } catch (ttsErr) {
         const msg = ttsErr instanceof Error ? ttsErr.message : String(ttsErr);
+        if (isQuotaExhaustedError(ttsErr)) {
+          const retryAfterSec = parseRetryDelaySeconds(ttsErr);
+          ttsCooldownUntilMs = Date.now() + retryAfterSec * 1000;
+          console.warn(
+            `TTS quota reached; falling back to device speech for ${retryAfterSec}s.`
+          );
+          res.json({
+            fallback: 'browser_tts',
+            rateLimited: true,
+            retryAfterSec,
+            message: 'Free-tier voice quota reached; using device voice.',
+          });
+          return;
+        }
         if (isTransientGeminiError(ttsErr) || msg.includes('404') || msg.includes('NOT_FOUND')) {
           response = await synthTts('gemini-3.8-flash-tts');
         } else {
@@ -3867,12 +4271,36 @@ async function startServer() {
         response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
 
       if (!audioBase64) {
-        res.status(500).json({ error: 'No audio generated.' });
+        res.json({
+          fallback: 'browser_tts',
+          message: 'Cloud voice unavailable; using device voice.',
+        });
         return;
       }
 
+      // Bounded LRU-style cache (max 40 clips)
+      if (ttsCache.size >= 40) {
+        const oldestKey = ttsCache.keys().next().value;
+        if (oldestKey) ttsCache.delete(oldestKey);
+      }
+      ttsCache.set(cacheKey, { audioBase64, mimeType: 'audio/wav', at: Date.now() });
+
       res.json({ audioBase64, mimeType: 'audio/wav' });
     } catch (err) {
+      if (isQuotaExhaustedError(err)) {
+        const retryAfterSec = parseRetryDelaySeconds(err);
+        ttsCooldownUntilMs = Date.now() + retryAfterSec * 1000;
+        console.warn(
+          `TTS quota reached; falling back to device speech for ${retryAfterSec}s.`
+        );
+        res.json({
+          fallback: 'browser_tts',
+          rateLimited: true,
+          retryAfterSec,
+          message: 'Free-tier voice quota reached; using device voice.',
+        });
+        return;
+      }
       console.error('TTS API error:', err);
       res.status(500).json({ error: formatErrorMessage(err) });
     }
@@ -5963,6 +6391,886 @@ async function startServer() {
     } catch (err) {
       console.error('Photo proxy error:', err);
       res.status(502).send('Failed to load photo.');
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Live Weather, News/Cricket Briefing, Document Q&A & Live Translator APIs
+  // ---------------------------------------------------------------------------
+
+  const ALLOWED_BRIEFING_TOPICS = new Set([
+    'india',
+    'cricket',
+    'sports',
+    'tech',
+    'business',
+    'world',
+  ]);
+
+  const ALLOWED_DOC_MIMES = new Set([
+    'application/pdf',
+    'text/plain',
+    'text/csv',
+    'image/png',
+    'image/jpeg',
+    'image/webp',
+  ]);
+
+  function decodeXmlEntities(raw: string): string {
+    return raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+      .replace(/&#x27;/gi, "'")
+      .replace(/<[^>]+>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function weatherCodeLabel(code: number): string {
+    if (code === 0) return 'Clear Sky';
+    if (code === 1 || code === 2) return 'Partly Cloudy';
+    if (code === 3) return 'Cloudy';
+    if (code === 45 || code === 48) return 'Foggy';
+    if (code >= 51 && code <= 57) return 'Light Drizzle';
+    if (code >= 61 && code <= 67) return 'Rain';
+    if (code >= 71 && code <= 77) return 'Snow';
+    if (code >= 80 && code <= 82) return 'Rain Showers';
+    if (code >= 95) return 'Thunderstorm';
+    return 'Clear';
+  }
+
+  async function fetchOpenMeteoWeather(params: {
+    city?: string;
+    lat?: number;
+    lng?: number;
+  }) {
+    let lat = typeof params.lat === 'number' && Number.isFinite(params.lat) ? params.lat : NaN;
+    let lng = typeof params.lng === 'number' && Number.isFinite(params.lng) ? params.lng : NaN;
+    let cityLabel = (params.city || '').trim() || 'Delhi';
+
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      const geoUrl = new URL('https://geocoding-api.open-meteo.com/v1/search');
+      geoUrl.searchParams.set('name', cityLabel);
+      geoUrl.searchParams.set('count', '1');
+      geoUrl.searchParams.set('language', 'en');
+      geoUrl.searchParams.set('format', 'json');
+      const geoRes = await fetch(geoUrl.toString(), {
+        signal: AbortSignal.timeout(7000),
+      });
+      if (!geoRes.ok) {
+        throw new Error('Geocoding service unavailable.');
+      }
+      const geoData = (await geoRes.json()) as {
+        results?: Array<{
+          latitude: number;
+          longitude: number;
+          name: string;
+          admin1?: string;
+          country?: string;
+        }>;
+      };
+      const first = geoData.results?.[0];
+      if (!first) {
+        throw new Error(`City "${cityLabel}" not found.`);
+      }
+      lat = first.latitude;
+      lng = first.longitude;
+      cityLabel = [first.name, first.admin1].filter(Boolean).join(', ');
+    }
+
+    const weatherUrl = new URL('https://api.open-meteo.com/v1/forecast');
+    weatherUrl.searchParams.set('latitude', String(lat));
+    weatherUrl.searchParams.set('longitude', String(lng));
+    weatherUrl.searchParams.set(
+      'current',
+      'temperature_2m,relative_humidity_2m,apparent_temperature,weather_code,wind_speed_10m'
+    );
+    weatherUrl.searchParams.set(
+      'daily',
+      'weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max'
+    );
+    weatherUrl.searchParams.set('forecast_days', '5');
+    weatherUrl.searchParams.set('timezone', 'auto');
+
+    const res = await fetch(weatherUrl.toString(), {
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) {
+      throw new Error('Weather feed unavailable.');
+    }
+    const data = (await res.json()) as {
+      current?: {
+        temperature_2m?: number;
+        apparent_temperature?: number;
+        relative_humidity_2m?: number;
+        wind_speed_10m?: number;
+        weather_code?: number;
+      };
+      daily?: {
+        time?: string[];
+        weather_code?: number[];
+        temperature_2m_max?: number[];
+        temperature_2m_min?: number[];
+        precipitation_probability_max?: number[];
+      };
+    };
+
+    const current = data.current || {};
+    const times = data.daily?.time || [];
+    const forecast = times.slice(0, 5).map((date, idx) => ({
+      date,
+      minC: Math.round(data.daily?.temperature_2m_min?.[idx] ?? 0),
+      maxC: Math.round(data.daily?.temperature_2m_max?.[idx] ?? 0),
+      condition: weatherCodeLabel(Number(data.daily?.weather_code?.[idx] ?? 0)),
+      rainChance: Math.round(data.daily?.precipitation_probability_max?.[idx] ?? 0),
+    }));
+
+    return {
+      city: cityLabel,
+      tempC: Math.round(current.temperature_2m ?? 0),
+      feelsLikeC: Math.round(current.apparent_temperature ?? current.temperature_2m ?? 0),
+      humidityPct: Math.round(current.relative_humidity_2m ?? 0),
+      windKmh: Math.round(current.wind_speed_10m ?? 0),
+      condition: weatherCodeLabel(Number(current.weather_code ?? 0)),
+      weatherCode: Number(current.weather_code ?? 0),
+      updatedAt: Date.now(),
+      forecast,
+    };
+  }
+
+  async function fetchGoogleNewsRss(topic: string) {
+    const safeTopic = ALLOWED_BRIEFING_TOPICS.has(topic.toLowerCase())
+      ? topic.toLowerCase()
+      : 'india';
+
+    let rssUrl = 'https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en';
+    if (safeTopic === 'cricket') {
+      rssUrl =
+        'https://news.google.com/rss/search?q=cricket+India+score+match&hl=en-IN&gl=IN&ceid=IN:en';
+    } else if (safeTopic === 'sports') {
+      rssUrl =
+        'https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-IN&gl=IN&ceid=IN:en';
+    } else if (safeTopic === 'tech') {
+      rssUrl =
+        'https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en';
+    } else if (safeTopic === 'business') {
+      rssUrl =
+        'https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-IN&gl=IN&ceid=IN:en';
+    } else if (safeTopic === 'world') {
+      rssUrl =
+        'https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-IN&gl=IN&ceid=IN:en';
+    }
+
+    const parsedUrl = new URL(rssUrl);
+    if (parsedUrl.hostname !== 'news.google.com') {
+      throw new Error('Disallowed news host.');
+    }
+
+    const res = await fetch(parsedUrl.toString(), {
+      headers: { 'User-Agent': 'JarvisPersonalAI/1.0' },
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!res.ok) {
+      throw new Error('News feed unavailable.');
+    }
+    const xml = await res.text();
+    const items: Array<{
+      title: string;
+      source: string;
+      link: string;
+      pubDate: string;
+    }> = [];
+    const itemRegex = /<item>([\s\S]*?)<\/item>/g;
+    let match: RegExpExecArray | null;
+    while ((match = itemRegex.exec(xml)) !== null && items.length < 8) {
+      const block = match[1];
+      const titleMatch = /<title>([\s\S]*?)<\/title>/.exec(block);
+      const linkMatch = /<link>([\s\S]*?)<\/link>/.exec(block);
+      const pubMatch = /<pubDate>([\s\S]*?)<\/pubDate>/.exec(block);
+      const sourceMatch = /<source[^>]*>([\s\S]*?)<\/source>/.exec(block);
+
+      const title = titleMatch ? decodeXmlEntities(titleMatch[1]) : '';
+      const rawLink = linkMatch ? decodeXmlEntities(linkMatch[1]) : '';
+      let safeLink = '';
+      try {
+        const u = new URL(rawLink);
+        if (u.protocol === 'https:') {
+          safeLink = u.toString();
+        }
+      } catch {
+        safeLink = '';
+      }
+      if (!title) continue;
+      items.push({
+        title,
+        source: sourceMatch ? decodeXmlEntities(sourceMatch[1]) : 'Google News',
+        link: safeLink,
+        pubDate: pubMatch ? decodeXmlEntities(pubMatch[1]) : '',
+      });
+    }
+    return items;
+  }
+
+  async function buildBriefingData(opts: {
+    city?: string;
+    topic?: string;
+    lat?: number;
+    lng?: number;
+    includeSummary?: boolean;
+  }) {
+    const topic = ALLOWED_BRIEFING_TOPICS.has((opts.topic || '').toLowerCase())
+      ? (opts.topic || '').toLowerCase()
+      : 'india';
+
+    const [weatherRes, newsRes] = await Promise.allSettled([
+      fetchOpenMeteoWeather({ city: opts.city, lat: opts.lat, lng: opts.lng }),
+      fetchGoogleNewsRss(topic),
+    ]);
+
+    const weather = weatherRes.status === 'fulfilled' ? weatherRes.value : null;
+    const headlines = newsRes.status === 'fulfilled' ? newsRes.value : [];
+
+    let summary = '';
+    if (opts.includeSummary !== false) {
+      try {
+        const ai = getAiClient();
+        const promptLines = [
+          'Give a crisp 3-4 line spoken morning briefing in natural Hinglish (easy Hindi + English).',
+          weather
+            ? `Weather in ${weather.city}: ${weather.tempC}°C, feels like ${weather.feelsLikeC}°C, ${weather.condition}, humidity ${weather.humidityPct}%.`
+            : 'Weather unavailable.',
+          `Topic: ${topic}. Headlines:`,
+          ...headlines.slice(0, 5).map((h, i) => `${i + 1}. ${h.title}`),
+        ].join('\n');
+        const aiRes = await generateContentWithFallback(ai, {
+          model: 'gemini-3.1-flash-lite',
+          contents: [{ role: 'user', parts: [{ text: promptLines }] }],
+        });
+        summary = (aiRes.text || '').trim();
+      } catch {
+        summary = weather
+          ? `${weather.city} mein abhi ${weather.tempC}°C (${weather.condition}) hai. Top ${topic} headlines niche di gayi hain.`
+          : `Top ${topic} news headlines taiyaar hain.`;
+      }
+    }
+
+    return {
+      topic,
+      weather,
+      headlines,
+      summary,
+      updatedAt: Date.now(),
+    };
+  }
+
+  async function translateTextWithGemini(
+    text: string,
+    sourceLang: string,
+    targetLang: string
+  ): Promise<{
+    translation: string;
+    transliteration: string;
+    detectedLanguage: string;
+  }> {
+    const cleanText = text.trim().slice(0, 4000);
+    if (!cleanText) {
+      throw new Error('Text is required.');
+    }
+    const ai = getAiClient();
+    const prompt = [
+      `Translate the following text from ${sourceLang || 'Auto'} to ${targetLang || 'English'}.`,
+      'Return ONLY valid JSON with keys: "translation" (string), "transliteration" (romanized pronunciation if target script is non-Latin, else empty string), "detectedLanguage" (string).',
+      'Text:',
+      cleanText,
+    ].join('\n');
+
+    const aiRes = await generateContentWithFallback(ai, {
+      model: 'gemini-3.1-flash-lite',
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      config: { responseMimeType: 'application/json' },
+    });
+
+    const raw = (aiRes.text || '').trim();
+    try {
+      const parsed = JSON.parse(raw) as {
+        translation?: string;
+        transliteration?: string;
+        detectedLanguage?: string;
+      };
+      return {
+        translation: String(parsed.translation || raw).trim(),
+        transliteration: String(parsed.transliteration || '').trim(),
+        detectedLanguage: String(parsed.detectedLanguage || sourceLang || 'Auto').trim(),
+      };
+    } catch {
+      return {
+        translation: raw,
+        transliteration: '',
+        detectedLanguage: sourceLang || 'Auto',
+      };
+    }
+  }
+
+  app.get('/api/weather', async (req, res) => {
+    try {
+      const city = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 80) : '';
+      const lat = typeof req.query.lat === 'string' ? Number(req.query.lat) : undefined;
+      const lng = typeof req.query.lng === 'string' ? Number(req.query.lng) : undefined;
+      const data = await fetchOpenMeteoWeather({
+        city: city || undefined,
+        lat: Number.isFinite(lat) ? lat : undefined,
+        lng: Number.isFinite(lng) ? lng : undefined,
+      });
+      res.json(data);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Unable to fetch weather.',
+      });
+    }
+  });
+
+  app.get('/api/briefing', async (req, res) => {
+    try {
+      const city = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 80) : '';
+      const topic = typeof req.query.topic === 'string' ? req.query.topic.trim().slice(0, 30) : 'india';
+      const lat = typeof req.query.lat === 'string' ? Number(req.query.lat) : undefined;
+      const lng = typeof req.query.lng === 'string' ? Number(req.query.lng) : undefined;
+      const data = await buildBriefingData({
+        city: city || 'Delhi',
+        topic,
+        lat: Number.isFinite(lat) ? lat : undefined,
+        lng: Number.isFinite(lng) ? lng : undefined,
+        includeSummary: req.query.summary !== '0',
+      });
+      res.json(data);
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Unable to build briefing.',
+      });
+    }
+  });
+
+  app.post('/api/document/analyze', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        fileName?: string;
+        mimeType?: string;
+        dataBase64?: string;
+        question?: string;
+      };
+      const mimeType = String(body.mimeType || '').trim().toLowerCase();
+      const rawBase64 = String(body.dataBase64 || '').trim();
+      const question = String(body.question || '').trim().slice(0, 1000);
+      const fileName = String(body.fileName || 'document').trim().slice(0, 120);
+
+      if (!ALLOWED_DOC_MIMES.has(mimeType)) {
+        res.status(400).json({
+          error: 'Unsupported file type. Upload PDF, TXT, CSV, PNG, JPG, or WEBP.',
+        });
+        return;
+      }
+      if (!rawBase64) {
+        res.status(400).json({ error: 'File data is missing.' });
+        return;
+      }
+      const cleanBase64 = rawBase64.includes(',')
+        ? rawBase64.slice(rawBase64.indexOf(',') + 1)
+        : rawBase64;
+      // 10 MB binary limit (~13.4M base64 chars)
+      if (cleanBase64.length > 14_000_000) {
+        res.status(413).json({ error: 'File exceeds the 10 MB limit.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const prompt = question
+        ? `Analyze the uploaded document "${fileName}" and answer the user's question accurately in clear Hinglish/English (matching the question language). Include key dates, amounts, or action items if relevant.\nQuestion: ${question}`
+        : `Read the uploaded document "${fileName}" carefully and provide a structured summary in clear Hinglish/English:\n1. Document Type / Topic\n2. Key Points (bullets)\n3. Important Dates, Totals, or Numbers\n4. Action Items (if any)`;
+
+      const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
+      if (mimeType === 'text/plain' || mimeType === 'text/csv') {
+        const decoded = Buffer.from(cleanBase64, 'base64').toString('utf8').slice(0, 60000);
+        parts.push({ text: `${prompt}\n\nDocument Content:\n${decoded}` });
+      } else {
+        parts.push({ inlineData: { mimeType, data: cleanBase64 } });
+        parts.push({ text: prompt });
+      }
+
+      const aiRes = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: [{ role: 'user', parts }],
+      });
+      res.json({
+        ok: true,
+        fileName,
+        answer: (aiRes.text || '').trim() || 'No readable text found in document.',
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
+    }
+  });
+
+  app.post('/api/translate', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        text?: string;
+        sourceLang?: string;
+        targetLang?: string;
+      };
+      const text = String(body.text || '').trim();
+      const sourceLang = String(body.sourceLang || 'Auto').trim().slice(0, 40);
+      const targetLang = String(body.targetLang || 'Hindi').trim().slice(0, 40);
+      if (!text) {
+        res.status(400).json({ error: 'Text to translate is required.' });
+        return;
+      }
+      const result = await translateTextWithGemini(text, sourceLang, targetLang);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
+    }
+  });
+
+  function parseLooseJsonObject(raw: string): Record<string, unknown> {
+    const cleaned = raw
+      .trim()
+      .replace(/^```(?:json)?\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    const slice = start >= 0 && end > start ? cleaned.slice(start, end + 1) : cleaned;
+    const parsed = JSON.parse(slice);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  }
+
+  app.post('/api/call/summarize', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        contactName?: string;
+        transcript?: string;
+        durationSec?: number;
+      };
+      const contactName = String(body.contactName || 'Unknown Contact').trim().slice(0, 80);
+      const transcript = String(body.transcript || '').trim().slice(0, 12_000);
+      if (transcript.length < 6) {
+        res.status(400).json({ error: 'Call notes or transcript is required.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `You are Jarvis summarizing a phone call for the user in concise Hinglish (matching the user's language if English/Hindi).
+Contact: ${contactName}
+Call Notes / Transcript:
+"""
+${transcript}
+"""
+
+Return ONLY valid JSON matching this exact shape:
+{
+  "summary": "2-3 short sentences summarizing the key discussion",
+  "actionItems": ["short action item 1", "short action item 2"],
+  "followUpReminder": "short reminder phrase with suggested time if mentioned, else null",
+  "followUpTask": "single clear next task title if applicable, else null"
+}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.25,
+        },
+      });
+
+      const parsed = parseLooseJsonObject(response.text || '{}');
+      const summary = String(parsed.summary || '').trim() || transcript.slice(0, 220);
+      const actionItems = Array.isArray(parsed.actionItems)
+        ? parsed.actionItems.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8)
+        : [];
+      const followUpReminder = parsed.followUpReminder
+        ? String(parsed.followUpReminder).trim().slice(0, 120)
+        : null;
+      const followUpTask = parsed.followUpTask
+        ? String(parsed.followUpTask).trim().slice(0, 120)
+        : null;
+
+      res.json({
+        ok: true,
+        contactName,
+        summary,
+        actionItems,
+        followUpReminder,
+        followUpTask,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
+    }
+  });
+
+  app.post('/api/study/generate', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        topic?: string;
+        notesText?: string;
+        language?: string;
+        count?: number;
+      };
+      const topic = String(body.topic || '').trim().slice(0, 140);
+      const notesText = String(body.notesText || '').trim().slice(0, 15_000);
+      const language = ['hinglish', 'hindi', 'english'].includes(
+        String(body.language || '').toLowerCase()
+      )
+        ? String(body.language).toLowerCase()
+        : 'hinglish';
+      const count = Math.max(3, Math.min(8, Number(body.count) || 5));
+
+      if (!topic && notesText.length < 10) {
+        res.status(400).json({ error: 'Enter a topic or paste study notes.' });
+        return;
+      }
+
+      const langLabel =
+        language === 'hindi'
+          ? 'simple Hindi (Devanagari)'
+          : language === 'english'
+            ? 'clear simple English'
+            : 'clear Hinglish (easy Hindi + English mix)';
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `You are an expert exam coach creating a compact study pack in ${langLabel}.
+Topic: ${topic || 'Study Notes'}
+${notesText ? `Reference Notes:\n"""\n${notesText}\n"""` : ''}
+
+Create:
+- A crisp 2-3 sentence summary
+- ${count} high-yield flashcards (front question/term, back concise answer)
+- ${count} MCQ quiz questions (4 options each, correctIndex 0..3, brief explanation)
+
+Return ONLY valid JSON matching this exact shape:
+{
+  "topic": "clean topic title",
+  "summary": "short overview",
+  "flashcards": [{ "front": "...", "back": "..." }],
+  "quiz": [{ "question": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0, "explanation": "..." }]
+}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.35,
+        },
+      });
+
+      const parsed = parseLooseJsonObject(response.text || '{}');
+      const finalTopic = String(parsed.topic || topic || 'Study Pack').trim().slice(0, 120);
+      const summary = String(parsed.summary || '').trim();
+      const flashcards = Array.isArray(parsed.flashcards)
+        ? parsed.flashcards
+            .map((fc) => {
+              const obj = (fc || {}) as Record<string, unknown>;
+              return {
+                front: String(obj.front || '').trim(),
+                back: String(obj.back || '').trim(),
+              };
+            })
+            .filter((fc) => fc.front && fc.back)
+            .slice(0, 10)
+        : [];
+      const quiz = Array.isArray(parsed.quiz)
+        ? parsed.quiz
+            .map((q) => {
+              const obj = (q || {}) as Record<string, unknown>;
+              const options = Array.isArray(obj.options)
+                ? obj.options.map((o) => String(o || '').trim()).filter(Boolean).slice(0, 4)
+                : [];
+              const rawIdx = Number(obj.correctIndex);
+              const correctIndex =
+                Number.isInteger(rawIdx) && rawIdx >= 0 && rawIdx < options.length
+                  ? rawIdx
+                  : 0;
+              return {
+                question: String(obj.question || '').trim(),
+                options,
+                correctIndex,
+                explanation: String(obj.explanation || '').trim(),
+              };
+            })
+            .filter((q) => q.question && q.options.length >= 2)
+            .slice(0, 10)
+        : [];
+
+      res.json({
+        ok: true,
+        topic: finalTopic,
+        summary,
+        flashcards,
+        quiz,
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
+    }
+  });
+
+  app.post('/api/contractor/scan-bill', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        dataBase64?: string;
+        mimeType?: string;
+      };
+      const rawBase64 = String(body.dataBase64 || '').trim();
+      const cleanedBase64 = rawBase64.includes(',')
+        ? rawBase64.slice(rawBase64.indexOf(',') + 1)
+        : rawBase64;
+      const mimeType = String(body.mimeType || 'image/jpeg').trim().toLowerCase();
+      const allowedMimes = new Set([
+        'image/jpeg',
+        'image/jpg',
+        'image/png',
+        'image/webp',
+        'image/heic',
+        'application/pdf',
+      ]);
+      if (!allowedMimes.has(mimeType)) {
+        res.status(400).json({ error: 'Unsupported bill file format. Use JPG, PNG, WebP, or PDF.' });
+        return;
+      }
+      if (!cleanedBase64 || cleanedBase64.length > 11_000_000) {
+        res.status(400).json({ error: 'Bill file must be present and 8 MB or smaller.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+                  data: cleanedBase64,
+                },
+              },
+              {
+                text: `You are an expert Indian interior contractor accountant reading a hardware, plywood, laminate, paint, electrical, plumbing, tile, or transport bill / kacchi parchi (printed or handwritten).
+
+Extract the details accurately. If a field is unclear, infer carefully or leave blank. Today's default date is ${new Date().toISOString().slice(0, 10)}.
+
+Return ONLY valid JSON with this exact shape:
+{
+  "vendor": "Shop / Supplier name",
+  "dateIso": "YYYY-MM-DD",
+  "totalAmount": 0,
+  "category": "Plywood / Laminate | Hardware | Paint & Putty | Electrical | Plumbing | POP / Ceiling | Tiles / Marble | Labour / Transport | Other",
+  "items": [{ "name": "item description", "qty": "e.g. 4 sheets", "amount": 0 }],
+  "notes": "short summary of bill (bill no, GST if visible, or key note)"
+}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.15,
+        },
+      });
+
+      const parsed = parseLooseJsonObject(response.text || '{}');
+      const items = Array.isArray(parsed.items)
+        ? parsed.items
+            .map((it) => {
+              const obj = (it || {}) as Record<string, unknown>;
+              const amt = Number(obj.amount);
+              return {
+                name: String(obj.name || '').trim().slice(0, 100),
+                qty: obj.qty ? String(obj.qty).trim().slice(0, 40) : undefined,
+                amount: Number.isFinite(amt) && amt >= 0 ? Math.round(amt) : undefined,
+              };
+            })
+            .filter((it) => it.name)
+            .slice(0, 20)
+        : [];
+      const rawTotal = Number(parsed.totalAmount);
+      const fallbackSum = items.reduce((s, it) => s + (it.amount || 0), 0);
+      const totalAmount =
+        Number.isFinite(rawTotal) && rawTotal > 0 ? Math.round(rawTotal) : Math.round(fallbackSum);
+      const rawDate = String(parsed.dateIso || '').trim();
+      const dateIso = /^\d{4}-\d{2}-\d{2}$/.test(rawDate)
+        ? rawDate
+        : new Date().toISOString().slice(0, 10);
+
+      res.json({
+        ok: true,
+        bill: {
+          vendor: String(parsed.vendor || 'Hardware / Material Store').trim().slice(0, 80),
+          dateIso,
+          totalAmount,
+          category: String(parsed.category || 'Other').trim().slice(0, 40),
+          items,
+          notes: String(parsed.notes || '').trim().slice(0, 220),
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
+    }
+  });
+
+  app.post('/api/contractor/room-preview', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        dataBase64?: string;
+        mimeType?: string;
+        style?: string;
+        wallTone?: string;
+        roomType?: string;
+        customNote?: string;
+      };
+      const rawBase64 = String(body.dataBase64 || '').trim();
+      const cleanedBase64 = rawBase64.includes(',')
+        ? rawBase64.slice(rawBase64.indexOf(',') + 1)
+        : rawBase64;
+      const mimeType = String(body.mimeType || 'image/jpeg').trim().toLowerCase();
+      const allowedMimes = new Set(['image/jpeg', 'image/jpg', 'image/png', 'image/webp']);
+      if (!allowedMimes.has(mimeType)) {
+        res.status(400).json({ error: 'Upload a JPG, PNG, or WebP room photo.' });
+        return;
+      }
+      if (!cleanedBase64 || cleanedBase64.length > 11_000_000) {
+        res.status(400).json({ error: 'Room photo must be 8 MB or smaller.' });
+        return;
+      }
+
+      const style = String(body.style || 'Modern Luxury').trim().slice(0, 60);
+      const wallTone = String(body.wallTone || 'Warm Ivory').trim().slice(0, 60);
+      const roomType = String(body.roomType || 'Living Room / Bedroom').trim().slice(0, 60);
+      const customNote = String(body.customNote || '').trim().slice(0, 300);
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                inlineData: {
+                  mimeType: mimeType === 'image/jpg' ? 'image/jpeg' : mimeType,
+                  data: cleanedBase64,
+                },
+              },
+              {
+                text: `You are a senior Indian interior designer helping a contractor pitch a room makeover to a client on-site.
+Inspect this room photo carefully and create a practical, India-realistic redesign concept in clear Hinglish.
+Room Type: ${roomType}
+Target Style: ${style}
+Preferred Wall Tone: ${wallTone}
+Client Note: ${customNote || 'Clean, practical, budget-conscious premium finish'}
+
+Return ONLY valid JSON matching this exact shape:
+{
+  "styleTitle": "short catchy concept name",
+  "overview": "2-3 concise sentences explaining the transformation based on what you actually see in the photo",
+  "palette": [
+    { "name": "Color name", "hex": "#E8E0D5", "finish": "Matte / Satin / Fluted / Glossy", "usage": "Main walls / Accent wall / Wardrobe / Ceiling" }
+  ],
+  "ceilingPlan": "practical POP/gypsum false ceiling recommendation",
+  "lightingPlan": "cove, profile LED, warm spotlight recommendation (in Kelvin)",
+  "flooringSuggestion": "tile/wooden/vinyl upgrade idea",
+  "furnitureAndDecor": ["specific practical item 1", "specific practical item 2", "specific practical item 3"],
+  "estimatedBudgetInr": "realistic Indian ₹ range e.g. ₹85,000 – ₹1,40,000",
+  "tintHex": "#E8E0D5",
+  "tintOpacity": 0.22,
+  "checklist": ["action step 1", "action step 2", "action step 3", "action step 4"]
+}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.35,
+        },
+      });
+
+      const parsed = parseLooseJsonObject(response.text || '{}');
+      const hexOk = (val: unknown, fallback: string) => {
+        const s = String(val || '').trim();
+        return /^#[0-9A-Fa-f]{6}$/.test(s) ? s : fallback;
+      };
+      const palette = Array.isArray(parsed.palette)
+        ? parsed.palette
+            .map((p) => {
+              const obj = (p || {}) as Record<string, unknown>;
+              return {
+                name: String(obj.name || 'Neutral').trim().slice(0, 40),
+                hex: hexOk(obj.hex, '#E8E0D5'),
+                finish: String(obj.finish || 'Matte').trim().slice(0, 30),
+                usage: String(obj.usage || 'Walls').trim().slice(0, 50),
+              };
+            })
+            .slice(0, 5)
+        : [];
+      const rawOpacity = Number(parsed.tintOpacity);
+      const tintOpacity = Number.isFinite(rawOpacity)
+        ? Math.max(0.08, Math.min(0.45, rawOpacity))
+        : 0.22;
+
+      res.json({
+        ok: true,
+        preview: {
+          styleTitle: String(parsed.styleTitle || `${style} Makeover`).trim().slice(0, 80),
+          overview: String(parsed.overview || '').trim(),
+          palette,
+          ceilingPlan: String(parsed.ceilingPlan || '').trim(),
+          lightingPlan: String(parsed.lightingPlan || '').trim(),
+          flooringSuggestion: String(parsed.flooringSuggestion || '').trim(),
+          furnitureAndDecor: Array.isArray(parsed.furnitureAndDecor)
+            ? parsed.furnitureAndDecor.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 6)
+            : [],
+          estimatedBudgetInr: String(parsed.estimatedBudgetInr || '₹65,000 – ₹1,20,000').trim().slice(0, 60),
+          tintHex: hexOk(parsed.tintHex, palette[0]?.hex || '#E8E0D5'),
+          tintOpacity,
+          checklist: Array.isArray(parsed.checklist)
+            ? parsed.checklist.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8)
+            : [],
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
     }
   });
 

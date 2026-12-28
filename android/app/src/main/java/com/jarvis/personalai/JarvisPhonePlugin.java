@@ -66,7 +66,7 @@ public class JarvisPhonePlugin extends Plugin {
     @PluginMethod
     public void getCallLog(PluginCall call) {
         Context context = getContext();
-        if (!hasPermission(Manifest.permission.READ_CALL_LOG)) {
+        if (!isPermissionGranted(Manifest.permission.READ_CALL_LOG)) {
             JSObject res = new JSObject();
             res.put("granted", false);
             res.put("entries", new JSArray());
@@ -160,7 +160,7 @@ public class JarvisPhonePlugin extends Plugin {
     @PluginMethod
     public void getDeviceContacts(PluginCall call) {
         Context context = getContext();
-        if (!hasPermission(Manifest.permission.READ_CONTACTS)) {
+        if (!isPermissionGranted(Manifest.permission.READ_CONTACTS)) {
             JSObject res = new JSObject();
             res.put("granted", false);
             res.put("contacts", new JSArray());
@@ -261,7 +261,7 @@ public class JarvisPhonePlugin extends Plugin {
         }
 
         Uri telUri = Uri.parse("tel:" + Uri.encode(cleanPhone, "+"));
-        boolean canDirectCall = hasPermission(Manifest.permission.CALL_PHONE);
+        boolean canDirectCall = isPermissionGranted(Manifest.permission.CALL_PHONE);
 
         if (canDirectCall) {
             try {
@@ -309,7 +309,7 @@ public class JarvisPhonePlugin extends Plugin {
         }
 
         String trimmedMsg = message != null ? message.trim() : "";
-        if (preferDirect && !trimmedMsg.isEmpty() && hasPermission(Manifest.permission.SEND_SMS)) {
+        if (preferDirect && !trimmedMsg.isEmpty() && isPermissionGranted(Manifest.permission.SEND_SMS)) {
             try {
                 SmsManager smsManager = getSmsManagerCompat(context);
                 if (smsManager != null) {
@@ -442,22 +442,22 @@ public class JarvisPhonePlugin extends Plugin {
 
     private JSObject buildStatusObject() {
         JSObject status = new JSObject();
-        status.put("readCallLog", hasPermission(Manifest.permission.READ_CALL_LOG));
-        status.put("readContacts", hasPermission(Manifest.permission.READ_CONTACTS));
-        status.put("callPhone", hasPermission(Manifest.permission.CALL_PHONE));
-        status.put("sendSms", hasPermission(Manifest.permission.SEND_SMS));
+        status.put("readCallLog", isPermissionGranted(Manifest.permission.READ_CALL_LOG));
+        status.put("readContacts", isPermissionGranted(Manifest.permission.READ_CONTACTS));
+        status.put("callPhone", isPermissionGranted(Manifest.permission.CALL_PHONE));
+        status.put("sendSms", isPermissionGranted(Manifest.permission.SEND_SMS));
         status.put("whatsappInstalled", resolveInstalledWhatsAppPackage(getContext()) != null);
         return status;
     }
 
     private boolean hasAllPhonePermissions() {
-        return hasPermission(Manifest.permission.READ_CALL_LOG)
-            && hasPermission(Manifest.permission.READ_CONTACTS)
-            && hasPermission(Manifest.permission.CALL_PHONE)
-            && hasPermission(Manifest.permission.SEND_SMS);
+        return isPermissionGranted(Manifest.permission.READ_CALL_LOG)
+            && isPermissionGranted(Manifest.permission.READ_CONTACTS)
+            && isPermissionGranted(Manifest.permission.CALL_PHONE)
+            && isPermissionGranted(Manifest.permission.SEND_SMS);
     }
 
-    private boolean hasPermission(String permission) {
+    private boolean isPermissionGranted(String permission) {
         return ContextCompat.checkSelfPermission(getContext(), permission)
             == PackageManager.PERMISSION_GRANTED;
     }

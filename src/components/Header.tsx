@@ -197,6 +197,61 @@ export function BottomNavTabs({
         </button>
         <button
           type="button"
+          onClick={() => onChangeView('hub')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'hub'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Hub
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('hisab')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'hisab'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Hisab
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('docs')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'docs'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Docs
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('life')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'life'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Life
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('contractor')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'contractor'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Sites
+        </button>
+        <button
+          type="button"
           onClick={() => onChangeView('permissions')}
           className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
             activeView === 'permissions'

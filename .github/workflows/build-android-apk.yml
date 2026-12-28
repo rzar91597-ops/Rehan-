@@ -103,7 +103,7 @@ jobs:
 
       - name: Build JARVIS web bundle for Android
         env:
-          VITE_JARVIS_BACKEND_URL: ${{ github.event.inputs.backend_url || vars.JARVIS_BACKEND_URL || 'https://ais-pre-n4432nq36lg4hzju23thi5-139790000955.asia-northeast1.run.app' }}
+          VITE_JARVIS_BACKEND_URL: ${{ github.event.inputs.backend_url || vars.JARVIS_BACKEND_URL || 'https://jarvis-rehan-rza.onrender.com' }}
         run: npm run build
 
       - name: Sync web assets with Capacitor Android

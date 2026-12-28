@@ -517,12 +517,30 @@ export function ChatView({
           voiceName: profile.voiceName || 'Charon',
         }),
       });
-      const data = await resp.json();
+      const data = (await resp.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+        fallback?: string;
+        error?: string;
+      };
+      if (data.fallback === 'browser_tts' || (!resp.ok && resp.status === 429)) {
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window && msg.content.trim()) {
+          window.speechSynthesis.cancel();
+          const utter = new SpeechSynthesisUtterance(msg.content.slice(0, 1200));
+          utter.lang = /[\u0900-\u097F]/.test(msg.content) ? 'hi-IN' : 'en-IN';
+          utter.onend = () => setSpeakingMessageId(null);
+          utter.onerror = () => setSpeakingMessageId(null);
+          setSpeakingMessageId(msg.id);
+          window.speechSynthesis.speak(utter);
+          return;
+        }
+        throw new Error('Device voice unavailable and cloud voice quota is reached.');
+      }
       if (!resp.ok || !data.audioBase64) {
         throw new Error(data.error || 'Could not generate speech.');
       }
 
-      const audio = new Audio(`data:${data.mimeType};base64,${data.audioBase64}`);
+      const audio = new Audio(`data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`);
       audioRef.current = audio;
       setSpeakingMessageId(msg.id);
       audio.onended = () => {
@@ -546,6 +564,7 @@ export function ChatView({
         try {
           window.speechSynthesis.cancel();
           const utter = new SpeechSynthesisUtterance(msg.content.slice(0, 1200));
+          utter.lang = /[\u0900-\u097F]/.test(msg.content) ? 'hi-IN' : 'en-IN';
           utter.onend = () => setSpeakingMessageId(null);
           utter.onerror = () => setSpeakingMessageId(null);
           setSpeakingMessageId(msg.id);

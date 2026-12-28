@@ -10,7 +10,12 @@ export type ViewMode =
   | 'google'
   | 'workspace'
   | 'memory'
-  | 'permissions';
+  | 'permissions'
+  | 'hub'
+  | 'hisab'
+  | 'docs'
+  | 'life'
+  | 'contractor';
 
 export type LanguageMode = 'auto' | 'hinglish' | 'english' | 'hindi';
 
@@ -108,7 +113,17 @@ export interface ToolAction {
     | 'delete_chat'
     | 'delete_media'
     | 'get_current_location'
-    | 'get_current_time';
+    | 'get_current_time'
+    | 'set_alarm'
+    | 'set_timer'
+    | 'set_reminder'
+    | 'read_notifications'
+    | 'reply_notification'
+    | 'device_control'
+    | 'get_weather_briefing'
+    | 'manage_expense'
+    | 'translate_text'
+    | 'toggle_wake_word';
   summary: string;
   args: Record<string, unknown>;
 }
@@ -314,6 +329,8 @@ export interface UserProfile {
   lockScreenAlerts?: boolean;
   voiceLockEnabled?: boolean;
   ownerVoicePrint?: OwnerVoicePrint | null;
+  wakeWordEnabled?: boolean;
+  wakeWordPhrase?: string;
 }
 
 export type SmartDeviceType =
@@ -571,5 +588,409 @@ export interface SelfHealRunReport {
   actionsTaken: string[];
   fixedCount: number;
   serverHealth?: ServerHealthSnapshot | null;
+}
+
+export type ExpenseType = 'expense' | 'income';
+
+export interface ExpenseItem {
+  id: string;
+  amount: number;
+  type: ExpenseType;
+  category: string;
+  note: string;
+  dateIso: string;
+  createdAt: number;
+}
+
+export interface AlarmItem {
+  id: string;
+  label: string;
+  kind: 'alarm' | 'reminder';
+  triggerAt: number;
+  timeHHMM?: string;
+  repeatDaily?: boolean;
+  enabled: boolean;
+  firedAt?: number;
+  createdAt: number;
+}
+
+export interface TimerItem {
+  id: string;
+  label: string;
+  durationSec: number;
+  remainingSec: number;
+  endAt: number;
+  running: boolean;
+  finished?: boolean;
+}
+
+export interface DeviceNotificationItem {
+  id: string;
+  key: string;
+  packageName: string;
+  appName: string;
+  title: string;
+  text: string;
+  timestamp: number;
+  canReply: boolean;
+}
+
+export interface DeviceSystemState {
+  nativeSupported: boolean;
+  batteryPct: number | null;
+  isCharging: boolean;
+  torchOn: boolean;
+  volumePct: number | null;
+  brightnessPct: number | null;
+  ringerMode: 'normal' | 'vibrate' | 'silent' | 'unknown';
+  wifiEnabled: boolean | null;
+  bluetoothEnabled: boolean | null;
+  notificationAccessGranted: boolean;
+  exactAlarmAllowed: boolean;
+}
+
+export interface WeatherForecastDay {
+  date: string;
+  minC: number;
+  maxC: number;
+  condition: string;
+  rainChance: number;
+}
+
+export interface WeatherSnapshot {
+  city: string;
+  tempC: number;
+  feelsLikeC: number;
+  humidityPct: number;
+  windKmh: number;
+  condition: string;
+  weatherCode: number;
+  updatedAt: number;
+  forecast: WeatherForecastDay[];
+}
+
+export interface NewsHeadlineItem {
+  title: string;
+  source: string;
+  link: string;
+  pubDate: string;
+}
+
+export interface BriefingSnapshot {
+  topic: string;
+  weather: WeatherSnapshot | null;
+  headlines: NewsHeadlineItem[];
+  summary: string;
+  updatedAt: number;
+}
+
+export type LifeSubTab = 'habits' | 'vault' | 'geofence' | 'study';
+
+export type HabitKind = 'habit' | 'water' | 'medicine';
+
+export interface HabitItem {
+  id: string;
+  title: string;
+  kind: HabitKind;
+  dailyTarget: number;
+  unit: string;
+  completedToday: number;
+  lastCompletedDate: string;
+  streak: number;
+  reminderTime?: string;
+  notes?: string;
+  createdAt: number;
+}
+
+export interface GeofenceReminder {
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  triggerOn: 'enter' | 'exit';
+  enabled: boolean;
+  wasInside?: boolean;
+  lastTriggeredAt?: number;
+  createdAt: number;
+}
+
+export interface CallSummaryItem {
+  id: string;
+  contactName: string;
+  transcript: string;
+  summary: string;
+  actionItems: string[];
+  followUpReminder?: string | null;
+  followUpTask?: string | null;
+  createdAt: number;
+}
+
+export interface ParsedUpiTransaction {
+  id: string;
+  type: 'expense' | 'income';
+  amount: number;
+  merchant: string;
+  category: string;
+  rawText: string;
+  source: string;
+  timestamp: number;
+  refId?: string;
+}
+
+export type VaultCategory = 'password' | 'card' | 'id' | 'note';
+
+export interface VaultEntry {
+  id: string;
+  title: string;
+  category: VaultCategory;
+  secret: string;
+  notes?: string;
+  updatedAt: number;
+}
+
+export interface StudyFlashcard {
+  front: string;
+  back: string;
+}
+
+export interface StudyQuizQuestion {
+  question: string;
+  options: string[];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface StudyPack {
+  topic: string;
+  summary: string;
+  flashcards: StudyFlashcard[];
+  quiz: StudyQuizQuestion[];
+  createdAt: number;
+}
+
+export type ContractorSubTab =
+  | 'sites'
+  | 'hazri'
+  | 'calc'
+  | 'quotes'
+  | 'pnl'
+  | 'stock'
+  | 'photos'
+  | 'sketch';
+
+export type SiteStatus = 'planning' | 'active' | 'on_hold' | 'completed';
+
+export interface ContractorSite {
+  id: string;
+  projectName: string;
+  clientName: string;
+  clientPhone?: string;
+  address?: string;
+  budget: number;
+  receivedAmount: number;
+  progressPct: number;
+  status: SiteStatus;
+  notes?: string;
+  createdAt: number;
+}
+
+export interface SiteExpenseItem {
+  id: string;
+  siteId: string;
+  vendor: string;
+  category: string;
+  amount: number;
+  dateIso: string;
+  note: string;
+  itemsSummary?: string;
+  createdAt: number;
+}
+
+export type WorkerRole =
+  | 'Carpenter'
+  | 'Painter'
+  | 'Electrician'
+  | 'Plumber'
+  | 'POP / Ceiling'
+  | 'Tile Mason'
+  | 'Helper'
+  | 'Other';
+
+export interface ContractorWorker {
+  id: string;
+  name: string;
+  role: WorkerRole;
+  dailyRate: number;
+  phone?: string;
+  siteId?: string;
+  createdAt: number;
+}
+
+export type HazriStatus = 'P' | 'H' | 'A';
+
+export interface HazriRecord {
+  id: string;
+  workerId: string;
+  dateIso: string;
+  status: HazriStatus;
+  advance: number;
+  siteId?: string;
+  note?: string;
+}
+
+export interface QuotationLineItem {
+  id: string;
+  title: string;
+  description?: string;
+  qty: number;
+  unit: string;
+  rate: number;
+}
+
+export interface ContractorQuotation {
+  id: string;
+  quoteNumber: string;
+  siteId?: string;
+  clientName: string;
+  clientPhone?: string;
+  projectTitle: string;
+  dateIso: string;
+  items: QuotationLineItem[];
+  discount: number;
+  gstPercent: number;
+  terms: string;
+  totalAmount: number;
+  createdAt: number;
+}
+
+export interface ContractorBusinessProfile {
+  companyName: string;
+  ownerName: string;
+  phone: string;
+  gstin?: string;
+  address?: string;
+}
+
+export interface MeasurementNote {
+  id: string;
+  siteId?: string;
+  room: string;
+  text: string;
+  dimensions?: string;
+  materialNote?: string;
+  createdAt: number;
+}
+
+export interface ContractorDueItem {
+  id: string;
+  kind: 'client_receivable' | 'supplier_payable';
+  partyName: string;
+  phone?: string;
+  siteId?: string;
+  amount: number;
+  paidAmount: number;
+  dueDateIso: string;
+  note?: string;
+  settled: boolean;
+  createdAt: number;
+}
+
+export interface ScannedBillResult {
+  vendor: string;
+  dateIso: string;
+  totalAmount: number;
+  category: string;
+  items: { name: string; qty?: string; amount?: number }[];
+  notes: string;
+}
+
+export interface RoomPreviewResult {
+  styleTitle: string;
+  overview: string;
+  palette: { name: string; hex: string; finish: string; usage: string }[];
+  ceilingPlan: string;
+  lightingPlan: string;
+  flooringSuggestion: string;
+  furnitureAndDecor: string[];
+  estimatedBudgetInr: string;
+  tintHex: string;
+  tintOpacity: number;
+  checklist: string[];
+}
+
+export interface DailyWorkReportItem {
+  id: string;
+  siteId?: string;
+  dateIso: string;
+  workerCount: number;
+  workDone: string;
+  materialNeededTomorrow?: string;
+  notes?: string;
+  createdAt: number;
+}
+
+export interface MaterialStockItem {
+  id: string;
+  siteId?: string;
+  itemName: string;
+  category: string;
+  qty: number;
+  unit: string;
+  minAlertQty: number;
+  supplierName?: string;
+  supplierPhone?: string;
+  updatedAt: number;
+}
+
+export type SubContractTrade =
+  | 'POP / Ceiling'
+  | 'Electrical'
+  | 'Plumbing'
+  | 'Painting'
+  | 'Tiles / Marble'
+  | 'Glass / Aluminium'
+  | 'Fabrication'
+  | 'Other';
+
+export interface SubContractItem {
+  id: string;
+  siteId?: string;
+  teamName: string;
+  trade: SubContractTrade;
+  phone?: string;
+  contractType: 'lump_sum' | 'per_sqft';
+  areaOrQty: number;
+  rate: number;
+  totalAmount: number;
+  paidAmount: number;
+  stageNote?: string;
+  completed: boolean;
+  createdAt: number;
+}
+
+export type SitePhotoStage = 'before' | 'progress' | 'after';
+
+export interface SitePhotoItem {
+  id: string;
+  siteId?: string;
+  stage: SitePhotoStage;
+  caption: string;
+  dateIso: string;
+  dataUrl: string;
+  createdAt: number;
+}
+
+export type SnagPriority = 'high' | 'medium' | 'low';
+
+export interface SnagItem {
+  id: string;
+  siteId?: string;
+  room: string;
+  issue: string;
+  priority: SnagPriority;
+  assignedTo?: string;
+  done: boolean;
+  createdAt: number;
 }
 
