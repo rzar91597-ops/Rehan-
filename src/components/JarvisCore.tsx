@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { EMOTION_META, type JarvisEmotionId } from '../lib/emotionEngine';
 
 interface JarvisCoreProps {
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
@@ -7,6 +8,7 @@ interface JarvisCoreProps {
   active?: boolean;
   label?: string;
   assistantName?: string;
+  emotion?: JarvisEmotionId;
   onClick?: () => void;
 }
 
@@ -19,7 +21,7 @@ const SIZE_MAP = {
 };
 
 const REFERENCE_CORE_IMAGE =
-  '/assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png';
+  '/assets/aistudio/file_00000000360c9211a8480525559cfe49__1__decfccab.png';
 
 const RADIAL_TICKS = Array.from({ length: 36 }, (_, idx) => idx * 10);
 const WAVE_BARS = Array.from({ length: 24 }, (_, idx) => idx * 15);
@@ -39,6 +41,7 @@ export function JarvisCore({
   active = false,
   label = 'J.A.R.V.I.S Core',
   assistantName,
+  emotion = 'calm',
   onClick,
 }: JarvisCoreProps) {
   const [imgFailed, setImgFailed] = useState(false);
@@ -49,23 +52,30 @@ export function JarvisCore({
   const coreScale = 1 + intensity * 0.14;
   const isLarge = size === 'lg' || size === 'xl';
 
-  const ringStroke = isUserSpeaking ? '#FBBF24' : '#67E8F9';
-  const secondaryStroke = isUserSpeaking ? '#F59E0B' : '#22D3EE';
+  const emotionMeta = EMOTION_META[emotion] || EMOTION_META.calm;
+  const ringStroke = isUserSpeaking ? '#FBBF24' : emotionMeta.ringStroke;
+  const secondaryStroke = isUserSpeaking ? '#F59E0B' : emotionMeta.secondaryStroke;
   const wordmark = formatHudWordmark(assistantName);
 
   const visual = (
-    <div className="relative w-full h-full flex items-center justify-center select-none">
-      {/* J.A.R.V.I.S REHAN RZA Core Emblem */}
+    <div
+      className={`relative w-full h-full flex items-center justify-center select-none ${
+        emotion === 'laughing' && active ? 'animate-bounce' : ''
+      }`}
+    >
+      {/* J.A.R.V.I.S Core Photo */}
       {!imgFailed && (
         <div
           className={`absolute rounded-full overflow-hidden bg-[#020A14] ${
             isLarge
-              ? 'inset-2 border border-cyan-400/35 shadow-[0_0_45px_rgba(34,211,238,0.28)]'
-              : 'inset-[2px] border border-cyan-400/40 shadow-[0_0_14px_rgba(34,211,238,0.24)]'
+              ? 'inset-2 border border-cyan-400/35'
+              : 'inset-[2px] border border-cyan-400/40'
           }`}
           style={{
+            boxShadow: isLarge ? emotionMeta.glowShadow : undefined,
+            borderColor: emotion !== 'calm' ? ringStroke : undefined,
             transform: `scale(${1 + intensity * 0.06})`,
-            transition: 'transform 120ms ease-out',
+            transition: 'transform 120ms ease-out, box-shadow 350ms ease, border-color 350ms ease',
           }}
         >
           <img
@@ -73,7 +83,7 @@ export function JarvisCore({
             alt={`${assistantName || 'J.A.R.V.I.S'} logo`}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
-            className="w-full h-full object-cover object-center opacity-95"
+            className="w-full h-full object-cover object-[50%_18%] opacity-95"
           />
           {isLarge && (
             <div

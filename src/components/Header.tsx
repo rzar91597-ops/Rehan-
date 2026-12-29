@@ -1,11 +1,14 @@
 import React from 'react';
-import { Menu, Plus } from 'lucide-react';
+import { BellOff, Menu, Mic, Plus } from 'lucide-react';
 import type { ViewMode } from '../types/assistant';
+import { PWAInstallButton } from './PWAStatus';
 
 interface HeaderProps {
   contextTitle: string;
   onNewChat: () => void;
   onOpenMobileSidebar: () => void;
+  onDemandMode?: boolean;
+  onToggleOnDemandMode?: () => void;
 }
 
 interface BottomNavTabsProps {
@@ -16,12 +19,14 @@ interface BottomNavTabsProps {
 }
 
 const JARVIS_LOGO_SRC =
-  '/assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png';
+  '/assets/aistudio/file_00000000360c9211a8480525559cfe49__1__decfccab.png';
 
 export function Header({
   contextTitle,
   onNewChat,
   onOpenMobileSidebar,
+  onDemandMode = true,
+  onToggleOnDemandMode,
 }: HeaderProps) {
   return (
     <header className="h-12 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-3 shrink-0">
@@ -39,7 +44,7 @@ export function Header({
           <img
             src={JARVIS_LOGO_SRC}
             alt="Jarvis logo"
-            className="w-full h-full object-cover object-center"
+            className="w-full h-full object-cover object-[50%_18%]"
           />
         </div>
         <h1 className="font-display font-semibold tracking-wide text-[14px] sm:text-[15px] text-zinc-900 dark:text-sky-100 truncate">
@@ -47,15 +52,39 @@ export function Header({
         </h1>
       </div>
 
-      {/* Primary Action */}
-      <div className="flex items-center shrink-0">
+      {/* Primary Actions */}
+      <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <PWAInstallButton compact />
+        {onToggleOnDemandMode && (
+          <button
+            type="button"
+            onClick={onToggleOnDemandMode}
+            title={
+              onDemandMode
+                ? 'On-Demand Mode ON: Jarvis apne aap disturb nahi karega. Tap karke Hands-Free ON karein.'
+                : 'Hands-Free Mode ON: Tap karke Quiet / On-Demand Mode ON karein.'
+            }
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-display font-medium tracking-wide transition-colors whitespace-nowrap shrink-0 ${
+              onDemandMode
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                : 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20'
+            }`}
+          >
+            {onDemandMode ? (
+              <BellOff className="w-3.5 h-3.5" />
+            ) : (
+              <Mic className="w-3.5 h-3.5" />
+            )}
+            <span>{onDemandMode ? 'Quiet' : 'Hands-Free'}</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={onNewChat}
           className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg border border-zinc-200 dark:border-sky-500/30 bg-white dark:bg-sky-500/10 hover:bg-zinc-50 dark:hover:bg-sky-500/20 text-xs font-display font-medium tracking-wide text-zinc-800 dark:text-sky-200 transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
-          <span>New Thread</span>
+          <span className="hidden sm:inline">New Thread</span>
         </button>
       </div>
     </header>
@@ -106,6 +135,17 @@ export function BottomNavTabs({
           }`}
         >
           Music
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('videos')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'videos'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Videos
         </button>
         <button
           type="button"
@@ -249,6 +289,17 @@ export function BottomNavTabs({
           }`}
         >
           Sites
+        </button>
+        <button
+          type="button"
+          onClick={() => onChangeView('tools')}
+          className={`px-2.5 sm:px-3 py-1 text-xs font-display font-medium tracking-wide rounded-md transition-colors whitespace-nowrap shrink-0 ${
+            activeView === 'tools'
+              ? 'bg-white dark:bg-sky-500/15 text-sky-700 dark:text-sky-300 dark:border dark:border-sky-400/30 shadow-xs'
+              : 'text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-sky-200'
+          }`}
+        >
+          Tools
         </button>
         <button
           type="button"

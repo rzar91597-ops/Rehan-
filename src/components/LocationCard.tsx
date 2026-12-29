@@ -17,6 +17,7 @@ import {
   Share2,
 } from 'lucide-react';
 import { isSafeExternalWebUrl } from '../lib/visionEngine';
+import { InteractiveMap } from './InteractiveMap';
 import type { LocationSnapshot } from '../types/assistant';
 
 interface LocationCardProps {
@@ -57,15 +58,6 @@ function formatTimeAgo(ts: number): string {
   });
 }
 
-function buildOsmEmbedUrl(lat: number, lng: number): string {
-  const delta = 0.0045;
-  const minLng = (lng - delta).toFixed(6);
-  const minLat = (lat - delta).toFixed(6);
-  const maxLng = (lng + delta).toFixed(6);
-  const maxLat = (lat + delta).toFixed(6);
-  return `https://www.openstreetmap.org/export/embed.html?bbox=${minLng}%2C${minLat}%2C${maxLng}%2C${maxLat}&layer=mapnik&marker=${lat.toFixed(6)}%2C${lng.toFixed(6)}`;
-}
-
 export function LocationCard({
   location,
   compact = false,
@@ -88,7 +80,6 @@ export function LocationCard({
   const safeOsmUrl = isSafeExternalWebUrl(location.osmUrl)
     ? location.osmUrl
     : `https://www.openstreetmap.org/?mlat=${location.lat}&mlon=${location.lng}#map=17/${location.lat}/${location.lng}`;
-  const osmEmbedUrl = buildOsmEmbedUrl(location.lat, location.lng);
 
   const handleCopyAddress = async () => {
     const copyText = `${location.formattedAddress}\nGPS: ${location.lat.toFixed(6)}, ${location.lng.toFixed(6)}\nMap: ${safeGoogleUrl}`;
@@ -160,12 +151,12 @@ export function LocationCard({
       </div>
 
       {/* Explicit-Height Interactive Map Container */}
-      <div
-        className={`relative w-full bg-zinc-100 dark:bg-[#050A12] ${
-          compact ? 'h-48 sm:h-56' : 'h-64 sm:h-80'
-        }`}
-      >
-        {viteMapsKey ? (
+      {viteMapsKey ? (
+        <div
+          className={`relative w-full bg-zinc-100 dark:bg-[#050A12] ${
+            compact ? 'h-48 sm:h-56' : 'h-64 sm:h-80'
+          }`}
+        >
           <APIProvider apiKey={viteMapsKey}>
             <GoogleMap
               mapId="DEMO_MAP_ID"
@@ -202,33 +193,29 @@ export function LocationCard({
               ))}
             </GoogleMap>
           </APIProvider>
-        ) : (
-          <iframe
-            title={`Map of ${location.shortLabel}`}
-            src={osmEmbedUrl}
-            loading="lazy"
-            className="w-full h-full border-0"
+          <div className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-1 rounded-md bg-black/75 backdrop-blur-sm border border-sky-500/30 text-[10px] font-mono text-sky-200 flex items-center gap-2">
+            <span>
+              {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Google Maps</span>
+          </div>
+          <div className="pointer-events-none absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-zinc-300">
+            Updated {formatTimeAgo(location.updatedAt)}
+          </div>
+        </div>
+      ) : (
+        <div className="relative">
+          <InteractiveMap
+            location={location}
+            compact={compact}
+            onRefresh={onRefresh}
           />
-        )}
-
-        <div className="pointer-events-none absolute top-2.5 left-2.5 px-2 py-1 rounded-md bg-black/75 backdrop-blur-sm border border-sky-500/30 text-[10px] font-mono text-sky-200 flex items-center gap-2">
-          <span>
-            {location.lat.toFixed(5)}, {location.lng.toFixed(5)}
-          </span>
-          <span aria-hidden="true">·</span>
-          <span>
-            {viteMapsKey || location.provider === 'google_maps'
-              ? 'Google Maps'
-              : location.provider === 'openstreetmap'
-                ? 'OpenStreetMap'
-                : 'Device GPS'}
-          </span>
+          <div className="pointer-events-none absolute bottom-2 right-2.5 z-[440] px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-zinc-300">
+            Updated {formatTimeAgo(location.updatedAt)}
+          </div>
         </div>
-
-        <div className="pointer-events-none absolute bottom-2.5 right-2.5 px-2 py-0.5 rounded bg-black/70 text-[10px] font-mono text-zinc-300">
-          Updated {formatTimeAgo(location.updatedAt)}
-        </div>
-      </div>
+      )}
 
       {/* Address Breakdown & Actions */}
       <div className="p-4 space-y-3">

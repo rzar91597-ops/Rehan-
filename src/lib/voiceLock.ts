@@ -118,6 +118,36 @@ export function hasAudibleSpeech(
   return rms > 0.008 && peak > 0.04 && voicedSamples > Math.round(sampleRate * 0.03);
 }
 
+export function normalizePcmForVerification(
+  samples: Float32Array
+): Float32Array {
+  if (samples.length === 0) return samples;
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i];
+    const abs = Math.abs(v);
+    sumSq += v * v;
+    if (abs > peak) peak = abs;
+  }
+  const rms = Math.sqrt(sumSq / samples.length);
+  if (rms < 0.004 || peak < 0.01) return samples;
+
+  const targetRms = 0.11;
+  const maxPeakCeiling = 0.92;
+  const desiredGain = rms < targetRms ? targetRms / rms : 1.0;
+  const safeMaxGain = peak > 0 ? maxPeakCeiling / peak : 1.0;
+  const gain = Math.min(5.5, desiredGain, safeMaxGain);
+  if (gain <= 1.08) return samples;
+
+  const out = new Float32Array(samples.length);
+  for (let i = 0; i < samples.length; i++) {
+    const v = samples[i] * gain;
+    out[i] = v > 0.98 ? 0.98 : v < -0.98 ? -0.98 : v;
+  }
+  return out;
+}
+
 export function estimateMeanPitchHz(
   samples: Float32Array,
   sampleRate = 16000
@@ -135,7 +165,7 @@ export function estimateMeanPitchHz(
       energy += s * s;
     }
     const rms = Math.sqrt(energy / frameSize);
-    if (rms < 0.015) continue;
+    if (rms < 0.01) continue;
 
     let bestLag = -1;
     let bestCorr = 0;
@@ -158,15 +188,31 @@ export function estimateMeanPitchHz(
       }
     }
 
-    if (bestLag > 0 && bestCorr > 0.55) {
+    if (bestLag > 0 && bestCorr > 0.56) {
       pitches.push(sampleRate / bestLag);
     }
   }
 
   if (pitches.length < 3) return undefined;
   pitches.sort((a, b) => a - b);
-  const median = pitches[Math.floor(pitches.length / 2)];
+  const rawMedian = pitches[Math.floor(pitches.length / 2)];
+  // Filter out octave-jump outliers (>1.65x or <0.6x from median)
+  const core = pitches.filter(
+    (p) => p >= rawMedian * 0.6 && p <= rawMedian * 1.65
+  );
+  const pool = core.length >= 3 ? core : pitches;
+  const median = pool[Math.floor(pool.length / 2)];
   return Math.round(median);
+}
+
+export function computePitchRangeHz(
+  pitches: Array<number | undefined>
+): [number, number] | undefined {
+  const valid = pitches.filter(
+    (p): p is number => typeof p === 'number' && Number.isFinite(p) && p > 0
+  );
+  if (valid.length === 0) return undefined;
+  return [Math.min(...valid), Math.max(...valid)];
 }
 
 export async function captureWavVoiceSample(options?: {
@@ -235,8 +281,8 @@ export async function captureWavVoiceSample(options?: {
       }
 
       const merged = mergeFloat32Chunks(chunks);
-      const normalized = resampleFloat32(merged, actualSampleRate, 16000);
-      if (!hasAudibleSpeech(normalized, 16000)) {
+      const resampled = resampleFloat32(merged, actualSampleRate, 16000);
+      if (!hasAudibleSpeech(resampled, 16000)) {
         reject(
           new Error(
             'No clear voice detected. Please speak clearly near your microphone.'
@@ -245,6 +291,7 @@ export async function captureWavVoiceSample(options?: {
         return;
       }
 
+      const normalized = normalizePcmForVerification(resampled);
       const audioBase64 = encodePcm16ToWavBase64([normalized], 16000);
       const pitchHz = estimateMeanPitchHz(normalized, 16000);
       const actualSec = Math.max(
@@ -296,3 +343,179 @@ export async function captureWavVoiceSample(options?: {
     processor.connect(ctx.destination);
   });
 }
+
+/**
+ * Captures a single spoken utterance in the browser with VAD speech-onset + trailing-silence auto-stop
+ * and encodes it as 16kHz mono WAV base64 for strict Owner Voice Lock verification.
+ */
+export function captureVadWavTurn(options?: {
+  maxDurationMs?: number;
+  silenceStopMs?: number;
+  onLevel?: (rms: number) => void;
+  onAudio: (result: {
+    audioBase64: string;
+    mimeType: string;
+    durationSec: number;
+    pitchHz?: number;
+  }) => void;
+  onError: (msg: string) => void;
+}): () => void {
+  const maxDurationMs = options?.maxDurationMs ?? 6500;
+  const silenceStopMs = options?.silenceStopMs ?? 1100;
+  let cancelled = false;
+  let stream: MediaStream | null = null;
+  let ctx: AudioContext | null = null;
+  let processor: ScriptProcessorNode | null = null;
+  let source: MediaStreamAudioSourceNode | null = null;
+
+  const cleanup = () => {
+    try {
+      if (processor) {
+        processor.onaudioprocess = null;
+        processor.disconnect();
+      }
+      source?.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    processor = null;
+    source = null;
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+    }
+    if (ctx) {
+      ctx.close().catch(() => {});
+      ctx = null;
+    }
+  };
+
+  void (async () => {
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      if (cancelled) {
+        cleanup();
+        return;
+      }
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtx) {
+        cleanup();
+        options?.onError('Audio engine supported nahi hai is browser me.');
+        return;
+      }
+
+      try {
+        ctx = new AudioCtx({ sampleRate: 16000 });
+      } catch {
+        ctx = new AudioCtx();
+      }
+      await ctx.resume();
+      if (cancelled) {
+        cleanup();
+        return;
+      }
+
+      const actualSampleRate = ctx.sampleRate || 16000;
+      source = ctx.createMediaStreamSource(stream);
+      processor = ctx.createScriptProcessor(4096, 1, 1);
+
+      const startedAt = Date.now();
+      let speechStarted = false;
+      let speechStartAt = 0;
+      let lastLoudAt = 0;
+      let preRoll: Float32Array | null = null;
+      const speechChunks: Float32Array[] = [];
+      let finished = false;
+
+      const finishTurn = () => {
+        if (finished || cancelled) return;
+        finished = true;
+        cleanup();
+
+        const merged = mergeFloat32Chunks(speechChunks);
+        const resampled = resampleFloat32(merged, actualSampleRate, 16000);
+        if (!speechStarted || !hasAudibleSpeech(resampled, 16000)) {
+          options?.onError('Koi saaf awaaz sunai nahi di — fir se bolein.');
+          return;
+        }
+        const normalized = normalizePcmForVerification(resampled);
+        const audioBase64 = encodePcm16ToWavBase64([normalized], 16000);
+        const pitchHz = estimateMeanPitchHz(normalized, 16000);
+        const durationSec = Math.max(
+          0.5,
+          Math.round((normalized.length / 16000) * 10) / 10
+        );
+        options?.onAudio({
+          audioBase64,
+          mimeType: 'audio/wav',
+          durationSec,
+          pitchHz,
+        });
+      };
+
+      processor.onaudioprocess = (e) => {
+        if (cancelled || finished) return;
+        const input = e.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(input);
+
+        let sumSq = 0;
+        for (let i = 0; i < copy.length; i++) {
+          sumSq += copy[i] * copy[i];
+        }
+        const rms = copy.length > 0 ? Math.sqrt(sumSq / copy.length) : 0;
+        options?.onLevel?.(Math.min(1, rms * 6));
+
+        const now = Date.now();
+        if (!speechStarted) {
+          if (rms >= 0.015) {
+            speechStarted = true;
+            speechStartAt = now;
+            lastLoudAt = now;
+            if (preRoll) speechChunks.push(preRoll);
+            speechChunks.push(copy);
+            preRoll = null;
+          } else {
+            preRoll = copy;
+            if (now - startedAt >= Math.min(4500, maxDurationMs)) {
+              finishTurn();
+            }
+          }
+        } else {
+          speechChunks.push(copy);
+          if (rms >= 0.011) {
+            lastLoudAt = now;
+          }
+          if (now - speechStartAt >= 550 && now - lastLoudAt >= silenceStopMs) {
+            finishTurn();
+          } else if (now - startedAt >= maxDurationMs) {
+            finishTurn();
+          }
+        }
+      };
+
+      source.connect(processor);
+      processor.connect(ctx.destination);
+    } catch {
+      if (!cancelled) {
+        cleanup();
+        options?.onError('Microphone access allow karein.');
+      }
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+    cleanup();
+  };
+}
+

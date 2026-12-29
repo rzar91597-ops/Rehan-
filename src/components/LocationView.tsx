@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
   Activity,
   Compass,
@@ -61,6 +61,22 @@ export function LocationView({
   onOpenPermissions,
 }: LocationViewProps) {
   const isPolicyDenied = geolocationPolicyLevel === 'deny';
+  const autoLocatedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      !autoLocatedRef.current &&
+      !location &&
+      !isLocating &&
+      !locationError &&
+      !isPolicyDenied &&
+      browserGeolocationState !== 'denied'
+    ) {
+      autoLocatedRef.current = true;
+      onRefreshLocation();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   return (
     <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">

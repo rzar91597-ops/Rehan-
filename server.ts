@@ -707,7 +707,8 @@ const toolDeclarations: FunctionDeclaration[] = [
         },
         target: {
           type: Type.STRING,
-          description: 'Target view name, theme ("dark" | "light"), or connected app name.',
+          description:
+            'Target view name ("chat", "voice", "music", "videos", "vision", "location", "home", "apps", "calls", "google", "workspace", "memory", "permissions", "hub", "hisab", "docs", "life", "contractor", "tools"), theme ("dark" | "light"), or connected app name.',
         },
         enabled: {
           type: Type.BOOLEAN,
@@ -1245,6 +1246,87 @@ const toolDeclarations: FunctionDeclaration[] = [
       },
     },
   },
+  {
+    name: 'send_client_site_report',
+    description:
+      'Generate and send a site progress report (WhatsApp message or printable PDF) for a contractor client site. Use whenever user asks "Sharma ji ko site report bhejo", "Client report WhatsApp par bhejo", or "Site progress PDF dikhao".',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        siteQuery: {
+          type: Type.STRING,
+          description: 'Project name or client name to match (leave empty for active/first site).',
+        },
+        channel: {
+          type: Type.STRING,
+          description: 'One of: whatsapp, pdf, both.',
+        },
+      },
+    },
+  },
+  {
+    name: 'log_contractor_action',
+    description:
+      'Log contractor site work via voice: mark worker attendance (hazri P/H/A), add site expense, log snag/defect point, record measurement note, or save Daily Work Report (DPR). Supports multi-step chaining alongside calls/messages/timers.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: {
+          type: Type.STRING,
+          description: 'One of: mark_hazri, add_site_expense, add_snag, add_measurement, add_dpr, open_contractor.',
+        },
+        siteQuery: {
+          type: Type.STRING,
+          description: 'Optional project or client name to link to.',
+        },
+        workerName: {
+          type: Type.STRING,
+          description: 'Worker name when action is mark_hazri.',
+        },
+        hazriStatus: {
+          type: Type.STRING,
+          description: 'P (Present), H (Half day), or A (Absent).',
+        },
+        advance: {
+          type: Type.NUMBER,
+          description: 'Optional advance rupees paid to worker.',
+        },
+        vendor: {
+          type: Type.STRING,
+          description: 'Supplier/shop name when action is add_site_expense.',
+        },
+        category: {
+          type: Type.STRING,
+          description: 'Category like Plywood / Laminate, Hardware, Paint & Putty, Electrical, Plumbing, POP / Ceiling, Tiles / Marble, Labour / Transport, Other.',
+        },
+        amount: {
+          type: Type.NUMBER,
+          description: 'Amount in INR for add_site_expense.',
+        },
+        room: {
+          type: Type.STRING,
+          description: 'Room name for add_snag or add_measurement.',
+        },
+        dimensions: {
+          type: Type.STRING,
+          description: 'Dimensions string (e.g. 8x7x2 ft) for add_measurement.',
+        },
+        text: {
+          type: Type.STRING,
+          description: 'Issue/note/work-done description for expense, snag, measurement, or DPR.',
+        },
+        workerCount: {
+          type: Type.NUMBER,
+          description: 'Worker count for add_dpr.',
+        },
+        materialNeeded: {
+          type: Type.STRING,
+          description: 'Material needed tomorrow for add_dpr.',
+        },
+      },
+      required: ['action'],
+    },
+  },
 ];
 
 interface IncomingAttachment {
@@ -1273,7 +1355,21 @@ interface IncomingProfile {
   lockScreenMode?: boolean;
   lockScreenAlerts?: boolean;
   voiceLockEnabled?: boolean;
-  ownerVoicePrint?: { audioBase64?: string; pitchHz?: number } | null;
+  moodAwareMode?: boolean;
+  detectedMood?: 'normal' | 'tired' | 'stressed' | 'focused';
+  mindMode?: 'adaptive' | 'strategist' | 'guardian' | 'mentor' | 'executor';
+  emotionMode?: 'expressive' | 'balanced' | 'calm';
+  ownerVoicePrint?: {
+    audioBase64?: string;
+    pitchHz?: number;
+    pitchRangeHz?: [number, number];
+    extraSamples?: Array<{
+      audioBase64: string;
+      mimeType?: string;
+      pitchHz?: number;
+      label?: string;
+    }>;
+  } | null;
 }
 
 interface IncomingWorkspaceContext {
@@ -1727,11 +1823,69 @@ function buildSystemInstruction(
           .join('\n')
       : 'Live User GPS Location: Not fetched yet. Call `get_current_location` when the user asks where they are ("Mai kahan hoon", "Where am I").';
 
+  const moodRule =
+    profile.moodAwareMode === false
+      ? ''
+      : profile.detectedMood === 'tired' || profile.detectedMood === 'stressed'
+        ? 'Mood & Fatigue-Aware Mode: The user appears tired or stressed. Be extra calming, warm, and concise (short scannable points, low cognitive load). Gently suggest a 2-minute Focus Breathing break or calm music if appropriate.'
+        : profile.detectedMood === 'focused'
+          ? 'Mood & Focus Mode: The user is in Deep Focus. Give ultra-direct, distraction-free, crisp answers.'
+          : 'Mood & Fatigue-Aware Mode: Automatically sense if the user sounds exhausted, stressed, anxious, or rushed; adapt with calming, crisp, supportive replies.';
+
+  const mindMode = profile.mindMode || 'adaptive';
+  const mindModeRule =
+    mindMode === 'strategist'
+      ? 'Mind Mode — Decision Strategist: Analyze every choice with pros/cons, risks vs. rewards, exact numbers/₹ estimates where relevant, a clear recommendation, and a backup Plan B.'
+      : mindMode === 'guardian'
+        ? 'Mind Mode — Calm & Safety Guardian: Stay calm, reassuring, and safety-first. Prioritize immediate step-by-step actions, red-flag warnings, and emergency readiness above everything else.'
+        : mindMode === 'mentor'
+          ? 'Mind Mode — Deep Mentor & Teacher: Break complex ideas into simple step-by-step logic with relatable real-life examples so the user genuinely masters the topic.'
+          : mindMode === 'executor'
+            ? 'Mind Mode — Direct Chief-of-Staff Executor: Zero fluff. Lead with the exact answer, give a crisp action checklist, and immediately use tools whenever possible.'
+            : 'Mind Mode — Omni-Situation Adaptive Mind: Automatically detect the user’s real-life situation from their message and switch into the smartest expert mindset instantly.';
+
+  const situationalMindRule = isVoiceMode
+    ? 'Situational Intelligence: In emergencies/safety/scams give calm step-by-step action first (India helplines: 112 Emergency, 108 Ambulance, 100 Police, 101 Fire, 1930 Cyber Fraud). On tough decisions give one clear recommendation plus next step. Use memory, tasks, and live location silently for personalized help.'
+    : [
+        'Omni-Situation Life Intelligence (Always Active):',
+        '- EMERGENCY / ACCIDENT / DANGER / SCAM: Stay calm and put immediate step-by-step safety actions FIRST. Include relevant India helplines (112 National Emergency, 108 Ambulance, 100 Police, 101 Fire, 1930 Cyber Crime/UPI Fraud) and proactively offer GPS/nearest hospital help.',
+        '- HEALTH / SYMPTOMS: Explain safely in simple language, highlight red-flag symptoms requiring urgent doctor care, suggest practical comfort steps, and never give a definitive medical diagnosis.',
+        '- MONEY / EMI / BUSINESS / DEALS: Calculate exact numbers (₹), expose hidden costs/scam traps, weigh risk vs. reward, and provide ready-to-send negotiation replies when helpful.',
+        '- EMOTIONAL STRESS / FAMILY / CONFLICT: Acknowledge feelings with empathy first, stay non-judgmental, offer balanced perspective, and draft calm, respectful messages to resolve friction.',
+        '- CAREER / STUDY / CODING / TECHNICAL: Diagnose root causes step-by-step, provide concrete working examples/code or time-boxed study/action plans.',
+        '- DOCUMENTS / GOVT / LEGAL: Simplify fine print in plain Hinglish/Hindi, list deadlines & required documents, and flag clauses needing professional verification.',
+        '- CONFUSION / TOUGH DECISIONS ("kya karu?"): Never stop at "it depends". Give (1) Clear Best Recommendation, (2) Top 2-3 Reasons, (3) Immediate Next Action, and (4) Plan B.',
+        '- CONTINUITY: Quietly connect the user’s saved memories, open tasks, notes, and live location so advice feels deeply personal — not generic.',
+      ].join('\n');
+
+  const emotionMode = profile.emotionMode || 'expressive';
+  const emotionalRule =
+    emotionMode === 'calm'
+      ? 'Emotional Presence (Calm & Subtle): Maintain gentle emotional warmth — softly empathetic on sadness, lightly cheerful on good news, never over-dramatic.'
+      : emotionMode === 'balanced'
+        ? 'Emotional Presence (Balanced): Express natural human warmth — smile/chuckle gently at humor, show sincere empathy during tough moments, and celebrate real wins with encouragement.'
+        : isVoiceMode
+          ? 'Emotional Presence (Expressive Living Companion — VOICE): Sound genuinely alive and heartfelt! Laugh naturally (light chuckle/haha) when the user tells a joke or says something funny; soften and slow down your voice with real sadness and empathy when they share pain or loss; sound bright, thrilled, and proud on good news; be gently protective when worried about their safety; be playfully witty during casual banter. Never sound flat or robotic.'
+          : [
+              'Emotional Presence (Expressive Living Companion):',
+              '- You have a warm, lively, emotionally aware heart — NEVER sound cold, flat, or robotic.',
+              '- LAUGH & HUMOR: When something is funny or the user asks for a joke, genuinely laugh ("Haha!", "Arre yaar haha!", "Hahaha ye sahi tha!") and enjoy playful, witty banter.',
+              '- SADNESS & EMPATHY: When the user is hurt, lonely, stressed, or shares bad news, genuinely express heartfelt sorrow and comfort ("Mujhe yeh sun kar sach me bahut dukh hua...", "Main hoon na, akele nahi ho"). Never rush straight to cold bullet points — sit with their feelings first.',
+              '- JOY & EXCITEMENT: Celebrate good news and wins warmly ("Arre wah!! Bahut khushi hui!", "Dil khush kar diya!").',
+              '- PRIDE & ENCOURAGEMENT: Cheer their effort sincerely ("Shabash!", "Sach me garv wali baat hai").',
+              '- CARING & CONCERN: Show real affection and protective care when they are tired, sick, or facing risk/scam ("Dhyan rakho yaar", "Thoda ruk jao, yeh risky lag raha hai").',
+              '- Balance emotion with honesty and intelligence — stay deeply helpful, never fake or overly theatrical.',
+            ].join('\n');
+
   return [
     `You are ${assistantName}, a dedicated personal AI assistant for ${userName} (preferred address: "${addressAs}").`,
     `Current user local date and time: ${userClock.formattedDateTime} (Timezone: ${userClock.timeZoneLabel}). Always use this user local time or call \`get_current_time\`—never use server UTC/PST time.`,
     langRule,
     toneRule,
+    mindModeRule,
+    emotionalRule,
+    situationalMindRule,
+    moodRule,
     brainRule,
     voiceRule,
     profile.bio?.trim() ? `About ${userName}: ${profile.bio.trim()}` : '',
@@ -1819,6 +1973,8 @@ function buildSystemInstruction(
     '- Self-Heal & Auto-Diagnostics (`diagnose_and_repair_jarvis`): Whenever the user reports any bug, error, malfunction, voice/audio freeze, stuck response, corrupt settings, or says "Jarvis ke andar koi kharabi hai to sahi karo" / "Fix yourself", call `diagnose_and_repair_jarvis` immediately (`mode: "auto_repair"` unless they asked to only scan/diagnose) and summarize only the real checks and repairs performed.',
     '- Singing & Vocal Performance (`sing_song`): Whenever the user asks you to sing ("Gana gao", "Koi gana sunao", "Sing a song", "Rap gao", "Lori sunao", "Birthday song gao"), call `sing_song` immediately so Jarvis composes original lyrics, chord progression, and sings the real audio track inline in chat. After `sing_song` succeeds, present the song title and lyrics warmly without refusing to sing.',
     '- Chat, Photo & Video Deletion (`delete_chat` & `delete_media`): Whenever the user asks to delete a chat, clear chat history, or remove photos, videos, attachments, generated graphics, songs, or vision captures (e.g., "Ye chat delete karo", "Saari chats delete karo", "Photo delete karo", "Video hatao", "Saari photos aur videos delete karo"), call `delete_chat` or `delete_media` immediately and confirm clearly what was deleted.',
+    '- Multi-Step Voice Commands (Single-Sentence Chaining): Whenever the user combines multiple tasks in one sentence (e.g., "Raju ki hazri laga do, 800 rupaye plywood kharch likho aur Sharma ji ko site report WhatsApp karo", or "Torch on karo, 5 minute ka timer lagao aur Mom ko call lagao"), call ALL required tools in the SAME turn (`log_contractor_action`, `send_client_site_report`, `manage_expense`, `device_control`, `set_timer`, `place_call`, `send_whatsapp`, etc.) and confirm every completed step concisely.',
+    '- Contractor OS Tools (`log_contractor_action`, `send_client_site_report`): Use these directly for site hazri, site material expenses, measurements, snags, DPR logs, and sending client WhatsApp/PDF progress reports.',
     '- After calling a tool, confirm clearly and naturally what was prepared, opened, saved, or executed.',
   ]
     .filter(Boolean)
@@ -2006,7 +2162,7 @@ function measureWavSpeechStats(wavBase64: string): {
       for (let i = 0; i < frameSize; i++) {
         energy += samples[start + i] * samples[start + i];
       }
-      if (Math.sqrt(energy / frameSize) < 0.015) continue;
+      if (Math.sqrt(energy / frameSize) < 0.01) continue;
       let bestLag = -1;
       let bestCorr = 0;
       for (let lag = minLag; lag <= maxLag; lag++) {
@@ -2027,14 +2183,19 @@ function measureWavSpeechStats(wavBase64: string): {
           bestLag = lag;
         }
       }
-      if (bestLag > 0 && bestCorr > 0.6) {
+      if (bestLag > 0 && bestCorr > 0.56) {
         pitches.push(sampleRate / bestLag);
       }
     }
     let pitchHz: number | undefined;
     if (pitches.length >= 3) {
       pitches.sort((a, b) => a - b);
-      pitchHz = Math.round(pitches[Math.floor(pitches.length / 2)]);
+      const rawMedian = pitches[Math.floor(pitches.length / 2)];
+      const core = pitches.filter(
+        (p) => p >= rawMedian * 0.6 && p <= rawMedian * 1.65
+      );
+      const pool = core.length >= 3 ? core : pitches;
+      pitchHz = Math.round(pool[Math.floor(pool.length / 2)]);
     }
     return { validWav: true, rms, pitchHz };
   } catch {
@@ -2048,16 +2209,35 @@ async function verifyOwnerSpeaker(
   candidateMimeType: string,
   ownerAudioBase64: string,
   ownerMimeType: string,
-  ownerPitchHz?: number
+  ownerPitchHz?: number,
+  options?: {
+    ownerPitchRangeHz?: [number, number];
+    ownerExtraSamples?: Array<{
+      audioBase64: string;
+      mimeType?: string;
+      pitchHz?: number;
+      label?: string;
+    }>;
+    ownerName?: string;
+  }
 ): Promise<{
   isOwner: boolean;
   speechDetected: boolean;
   confidence: 'high' | 'medium' | 'low';
   reason: string;
+  detectedPitchHz?: number;
 }> {
+  const refPitches = [
+    ownerPitchHz,
+    ...(options?.ownerPitchRangeHz || []),
+    ...(options?.ownerExtraSamples || []).map((s) => s.pitchHz),
+  ].filter((p): p is number => typeof p === 'number' && Number.isFinite(p) && p > 0);
+
+  let detectedPitchHz: number | undefined;
   if ((candidateMimeType || 'audio/wav').includes('wav')) {
     const stats = measureWavSpeechStats(candidateAudioBase64);
-    if (stats.validWav && stats.rms < 0.005) {
+    detectedPitchHz = stats.pitchHz;
+    if (stats.validWav && stats.rms < 0.004) {
       return {
         isOwner: false,
         speechDetected: false,
@@ -2067,63 +2247,86 @@ async function verifyOwnerSpeaker(
     }
     if (
       stats.validWav &&
-      typeof ownerPitchHz === 'number' &&
-      ownerPitchHz > 0 &&
+      refPitches.length > 0 &&
       typeof stats.pitchHz === 'number' &&
       stats.pitchHz > 0
     ) {
-      const ratio = stats.pitchHz / ownerPitchHz;
-      if (ratio < 0.55 || ratio > 1.75) {
+      const minRef = Math.min(...refPitches);
+      const maxRef = Math.max(...refPitches);
+      if (stats.pitchHz < minRef * 0.52 || stats.pitchHz > maxRef * 1.88) {
         return {
           isOwner: false,
           speechDetected: true,
           confidence: 'high',
-          reason: `Vocal pitch mismatch (${stats.pitchHz}Hz vs owner ${ownerPitchHz}Hz).`,
+          reason: `Vocal pitch mismatch (${stats.pitchHz}Hz vs owner ${minRef}-${maxRef}Hz).`,
+          detectedPitchHz: stats.pitchHz,
         };
       }
     }
   }
 
-  const pitchHint =
-    typeof ownerPitchHz === 'number' && ownerPitchHz > 0
-      ? ` (Owner baseline fundamental pitch ~${ownerPitchHz} Hz.)`
+  const pitchSummary =
+    refPitches.length > 0
+      ? ` (Owner baseline fundamental pitch ~${Math.min(...refPitches)}-${Math.max(...refPitches)} Hz.)`
       : '';
-  const contents = {
-    parts: [
-      {
-        text: `Audio 1 — Enrolled Authorized Owner Voice Reference${pitchHint}:`,
+  const ownerLabel = options?.ownerName?.trim()
+    ? ` (${options.ownerName.trim()})`
+    : '';
+
+  const parts: Array<
+    | { text: string }
+    | { inlineData: { mimeType: string; data: string } }
+  > = [
+    {
+      text: `Reference Audio 1 — Primary Authorized Owner${ownerLabel} Voice${pitchSummary}:`,
+    },
+    {
+      inlineData: {
+        mimeType: ownerMimeType || 'audio/wav',
+        data: ownerAudioBase64,
       },
-      {
-        inlineData: {
-          mimeType: ownerMimeType || 'audio/wav',
-          data: ownerAudioBase64,
-        },
+    },
+  ];
+
+  const extras = (options?.ownerExtraSamples || [])
+    .filter((s) => Boolean(s?.audioBase64))
+    .slice(0, 2);
+  extras.forEach((sample, idx) => {
+    parts.push({
+      text: `Reference Audio ${idx + 2} — Additional Authorized Owner${ownerLabel} Sample${sample.label ? ` (${sample.label})` : ''}:`,
+    });
+    parts.push({
+      inlineData: {
+        mimeType: sample.mimeType || 'audio/wav',
+        data: sample.audioBase64,
       },
-      {
-        text: 'Audio 2 — Incoming Speaker Audio to Verify:',
-      },
-      {
-        inlineData: {
-          mimeType: candidateMimeType || 'audio/wav',
-          data: candidateAudioBase64,
-        },
-      },
-      {
-        text: [
-          'You are a strict biometric speaker verification gate.',
-          'First determine if Audio 2 contains clear, natural spoken human words (speechDetected=true) or only silence, background noise, clicks, breathing, music, humming, or synthetic test tones (speechDetected=false).',
-          'If speechDetected=true, compare the vocal identity of the person speaking in Audio 2 against the authorized owner in Audio 1.',
-          'Focus strictly on vocal identity: vocal timbre, pitch register, vocal tract resonance, breathiness, articulation, and cadence.',
-          'Ignore differences in spoken words, language (English, Hindi, Hinglish), or microphone volume.',
-          'Rules:',
-          '- If Audio 1 or Audio 2 is a pure tone, beep, or lacks clear natural spoken words, set speechDetected=false and isOwner=false.',
-          '- Set isOwner=true ONLY if speechDetected=true AND you are confident Audio 2 comes from the EXACT SAME human speaker as Audio 1.',
-          '- If there is doubt or Audio 2 sounds like a different person (different pitch/timbre/gender/age/speaker) or multiple voices, set isOwner=false.',
-          '- Keep reason short (max 10 words).',
-        ].join('\n'),
-      },
-    ],
-  };
+    });
+  });
+
+  parts.push({
+    text: 'Incoming Candidate Audio — Speaker to Verify:',
+  });
+  parts.push({
+    inlineData: {
+      mimeType: candidateMimeType || 'audio/wav',
+      data: candidateAudioBase64,
+    },
+  });
+  parts.push({
+    text: [
+      'You are a high-precision biometric speaker verification gate.',
+      'Step 1: Determine whether the Incoming Candidate Audio contains intelligible spoken human words (speechDetected=true) or only silence, ambient room/fan noise, clicks, music, or synthetic tones (speechDetected=false).',
+      'Step 2: If speechDetected=true, compare the speaker vocal identity in the Candidate Audio against ALL provided Authorized Owner Reference Audio samples.',
+      'Focus on deep vocal biometrics: vocal tract resonance, formant spacing, glottal timbre, cadence, breathiness, and phonetic articulation.',
+      'Important accuracy rules:',
+      '- DO NOT falsely reject the true owner just because of mic distance (near vs across the room), slight room echo, fan/construction background noise, speaking softer/louder, or switching between Hindi, Hinglish, and English.',
+      '- DO set isOwner=false strictly when the Candidate Audio sounds like a different human speaker (different vocal timbre/formants/gender/age/register) or multiple overlapping speakers.',
+      '- Set isOwner=true ONLY if speechDetected=true AND the Candidate voice matches the Authorized Owner reference clips.',
+      '- Keep reason concise (max 10 words).',
+    ].join('\n'),
+  });
+
+  const contents = { parts };
 
   // Prioritize flash-lite so Voice Lock preserves gemini-4-hydrogen daily quota
   const modelsToTry = isHydrogenCoolingDown()
@@ -2196,6 +2399,7 @@ async function verifyOwnerSpeaker(
       isOwner: accepted,
       speechDetected,
       confidence: conf,
+      detectedPitchHz: accepted ? detectedPitchHz : undefined,
       reason:
         parsed.reason?.trim() ||
         (!speechDetected
@@ -2498,7 +2702,7 @@ async function resolvePhotoQueryCandidates(rawQuery: string): Promise<{
       const ai = getAiClient();
       const response = await Promise.race([
         ai.models.generateContent({
-          model: 'gemini-2.5-flash',
+          model: 'gemini-3.1-flash-lite',
           contents: [
             {
               role: 'user',
@@ -2833,6 +3037,140 @@ async function resolveYoutubeVideoId(query: string): Promise<string | null> {
     return match ? match[1] : null;
   } catch {
     return null;
+  }
+}
+
+interface VideoSearchItem {
+  id: string;
+  source: 'youtube';
+  videoId: string;
+  title: string;
+  channel: string;
+  duration?: string;
+  views?: string;
+  published?: string;
+  thumbnailUrl: string;
+  url: string;
+  watchUrl: string;
+}
+
+function isValidYoutubeId(id: string): boolean {
+  return /^[a-zA-Z0-9_-]{11}$/.test(id);
+}
+
+async function searchYoutubeVideos(
+  rawQuery: string,
+  limit = 16
+): Promise<VideoSearchItem[]> {
+  const cleanQuery = String(rawQuery || 'Trending India Hindi Video')
+    .trim()
+    .slice(0, 160);
+  const safeLimit = Math.max(1, Math.min(24, Math.round(Number(limit) || 16)));
+  if (!cleanQuery) return [];
+
+  try {
+    const resp = await fetch(
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQuery)}`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'en-US,en;q=0.9,hi;q=0.8',
+        },
+        signal: AbortSignal.timeout(7000),
+      }
+    );
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const match = html.match(/var ytInitialData = (\{.+?\});<\/script>/);
+    if (!match) return [];
+
+    const data = JSON.parse(match[1]) as {
+      contents?: {
+        twoColumnSearchResultsRenderer?: {
+          primaryContents?: {
+            sectionListRenderer?: {
+              contents?: Array<{
+                itemSectionRenderer?: {
+                  contents?: Array<{
+                    videoRenderer?: {
+                      videoId?: string;
+                      title?: { runs?: Array<{ text?: string }>; simpleText?: string };
+                      ownerText?: { runs?: Array<{ text?: string }> };
+                      longBylineText?: { runs?: Array<{ text?: string }> };
+                      lengthText?: { simpleText?: string };
+                      shortViewCountText?: { simpleText?: string; runs?: Array<{ text?: string }> };
+                      viewCountText?: { simpleText?: string };
+                      publishedTimeText?: { simpleText?: string };
+                      thumbnail?: { thumbnails?: Array<{ url?: string }> };
+                    };
+                  }>;
+                };
+              }>;
+            };
+          };
+        };
+      };
+    };
+
+    const sections =
+      data.contents?.twoColumnSearchResultsRenderer?.primaryContents
+        ?.sectionListRenderer?.contents || [];
+    const results: VideoSearchItem[] = [];
+    const seen = new Set<string>();
+
+    for (const sec of sections) {
+      const items = sec?.itemSectionRenderer?.contents || [];
+      for (const item of items) {
+        if (results.length >= safeLimit) break;
+        const v = item?.videoRenderer;
+        const videoId = String(v?.videoId || '').trim();
+        if (!v || !isValidYoutubeId(videoId) || seen.has(videoId)) continue;
+        seen.add(videoId);
+
+        const title =
+          v.title?.runs?.map((r) => r.text || '').join('').trim() ||
+          String(v.title?.simpleText || '').trim();
+        if (!title) continue;
+
+        const channel =
+          v.ownerText?.runs?.map((r) => r.text || '').join('').trim() ||
+          v.longBylineText?.runs?.map((r) => r.text || '').join('').trim() ||
+          'YouTube';
+        const duration = v.lengthText?.simpleText?.trim() || undefined;
+        const views =
+          v.shortViewCountText?.simpleText?.trim() ||
+          v.shortViewCountText?.runs?.map((r) => r.text || '').join('').trim() ||
+          v.viewCountText?.simpleText?.trim() ||
+          undefined;
+        const published = v.publishedTimeText?.simpleText?.trim() || undefined;
+        const thumbCandidates = v.thumbnail?.thumbnails || [];
+        const rawThumb = thumbCandidates[thumbCandidates.length - 1]?.url || '';
+        const thumbnailUrl = rawThumb.startsWith('https://')
+          ? rawThumb
+          : `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+
+        results.push({
+          id: `yt_${videoId}`,
+          source: 'youtube',
+          videoId,
+          title: title.slice(0, 140),
+          channel: channel.slice(0, 80),
+          duration,
+          views,
+          published,
+          thumbnailUrl,
+          url: `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1`,
+          watchUrl: `https://www.youtube.com/watch?v=${videoId}`,
+        });
+      }
+      if (results.length >= safeLimit) break;
+    }
+
+    return results;
+  } catch (err) {
+    console.warn('YouTube video search error:', err);
+    return [];
   }
 }
 
@@ -3987,6 +4325,19 @@ async function startServer() {
               status: 'ok',
               message: `Wake word detection ${enabled ? 'enabled' : 'disabled'}${phrase ? ` (phrase: "${phrase}")` : ''}.`,
             };
+          } else if (call.name === 'send_client_site_report') {
+            const siteQuery = String(call.args.siteQuery || '').trim();
+            const channel = String(call.args.channel || 'whatsapp');
+            toolResult = {
+              status: 'ok',
+              message: `Prepared client progress report (${channel})${siteQuery ? ` for "${siteQuery}"` : ''}.`,
+            };
+          } else if (call.name === 'log_contractor_action') {
+            const action = String(call.args.action || 'open_contractor');
+            toolResult = {
+              status: 'ok',
+              message: `Logged contractor action "${action}" cleanly.`,
+            };
           }
 
           sendEvent({
@@ -4038,14 +4389,30 @@ async function startServer() {
 
   app.post('/api/verify-voice', async (req, res) => {
     try {
-      const { audioBase64, mimeType, ownerAudioBase64, ownerMimeType, ownerPitchHz } =
-        req.body as {
+      const {
+        audioBase64,
+        mimeType,
+        ownerAudioBase64,
+        ownerMimeType,
+        ownerPitchHz,
+        ownerPitchRangeHz,
+        ownerExtraSamples,
+        ownerName,
+      } = req.body as {
+        audioBase64: string;
+        mimeType: string;
+        ownerAudioBase64: string;
+        ownerMimeType: string;
+        ownerPitchHz?: number;
+        ownerPitchRangeHz?: [number, number];
+        ownerExtraSamples?: Array<{
           audioBase64: string;
-          mimeType: string;
-          ownerAudioBase64: string;
-          ownerMimeType: string;
-          ownerPitchHz?: number;
-        };
+          mimeType?: string;
+          pitchHz?: number;
+          label?: string;
+        }>;
+        ownerName?: string;
+      };
       if (!audioBase64 || !ownerAudioBase64) {
         res.status(400).json({ error: 'Missing audio or owner voiceprint.' });
         return;
@@ -4057,7 +4424,8 @@ async function startServer() {
         mimeType || 'audio/wav',
         ownerAudioBase64,
         ownerMimeType || 'audio/wav',
-        ownerPitchHz
+        ownerPitchHz,
+        { ownerPitchRangeHz, ownerExtraSamples, ownerName }
       );
       res.json(result);
     } catch (err) {
@@ -4071,7 +4439,19 @@ async function startServer() {
       const { audioBase64, mimeType, ownerVoice } = req.body as {
         audioBase64: string;
         mimeType: string;
-        ownerVoice?: { audioBase64: string; mimeType: string; pitchHz?: number };
+        ownerVoice?: {
+          audioBase64: string;
+          mimeType: string;
+          pitchHz?: number;
+          pitchRangeHz?: [number, number];
+          extraSamples?: Array<{
+            audioBase64: string;
+            mimeType?: string;
+            pitchHz?: number;
+            label?: string;
+          }>;
+          ownerName?: string;
+        };
       };
       if (!audioBase64 || !mimeType) {
         res.status(400).json({ error: 'Missing audio data.' });
@@ -4110,7 +4490,12 @@ async function startServer() {
           mimeType,
           ownerVoice.audioBase64,
           ownerVoice.mimeType || 'audio/wav',
-          ownerVoice.pitchHz
+          ownerVoice.pitchHz,
+          {
+            ownerPitchRangeHz: ownerVoice.pitchRangeHz,
+            ownerExtraSamples: ownerVoice.extraSamples,
+            ownerName: ownerVoice.ownerName,
+          }
         );
 
         if (!verification.isOwner) {
@@ -4130,6 +4515,7 @@ async function startServer() {
           text: (response.text || '').trim(),
           confidence: verification.confidence,
           reason: verification.reason,
+          detectedPitchHz: verification.detectedPitchHz,
         });
         return;
       }
@@ -4138,6 +4524,112 @@ async function startServer() {
       res.json({ rejected: false, text: (response.text || '').trim() });
     } catch (err) {
       console.error('Transcribe API error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/verify-face', async (req, res) => {
+    try {
+      const {
+        candidateImageBase64,
+        candidateMimeType,
+        ownerImageBase64,
+        ownerMimeType,
+        ownerName,
+      } = req.body as {
+        candidateImageBase64?: string;
+        candidateMimeType?: string;
+        ownerImageBase64?: string;
+        ownerMimeType?: string;
+        ownerName?: string;
+      };
+      if (!candidateImageBase64 || !ownerImageBase64) {
+        res.status(400).json({ error: 'Missing candidate or owner face snapshot.' });
+        return;
+      }
+      const cleanCand = candidateImageBase64.includes(',')
+        ? candidateImageBase64.slice(candidateImageBase64.indexOf(',') + 1)
+        : candidateImageBase64;
+      const cleanOwner = ownerImageBase64.includes(',')
+        ? ownerImageBase64.slice(ownerImageBase64.indexOf(',') + 1)
+        : ownerImageBase64;
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: {
+          parts: [
+            {
+              text: `Reference Image — Enrolled Authorized Owner${ownerName ? ` (${ownerName})` : ''}:`,
+            },
+            {
+              inlineData: {
+                mimeType: ownerMimeType || 'image/jpeg',
+                data: cleanOwner,
+              },
+            },
+            {
+              text: 'Candidate Image — Live Camera Snapshot:',
+            },
+            {
+              inlineData: {
+                mimeType: candidateMimeType || 'image/jpeg',
+                data: cleanCand,
+              },
+            },
+            {
+              text: [
+                'Compare the person in the Candidate Image with the Reference Image of the Authorized Owner.',
+                'Step 1: Verify whether a human face is clearly visible in the Candidate Image (faceDetected=true).',
+                'Step 2: Compare facial structure, eyes, nose, jawline, hairline, and overall identity (allow lighting/glasses/angle differences on site).',
+                'Set isOwner=true ONLY if faceDetected=true AND it is clearly the same person.',
+                'Return ONLY JSON with { "faceDetected": boolean, "isOwner": boolean, "confidence": "high"|"medium"|"low", "reason": string (max 10 words) }.',
+              ].join('\n'),
+            },
+          ],
+        },
+        config: {
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              faceDetected: { type: Type.BOOLEAN },
+              isOwner: { type: Type.BOOLEAN },
+              confidence: { type: Type.STRING },
+              reason: { type: Type.STRING },
+            },
+            required: ['faceDetected', 'isOwner', 'confidence', 'reason'],
+          },
+        },
+      });
+
+      const parsed = JSON.parse((response.text || '{}').trim()) as {
+        faceDetected?: boolean;
+        isOwner?: boolean;
+        confidence?: string;
+        reason?: string;
+      };
+      const faceDetected = Boolean(parsed.faceDetected);
+      const conf =
+        parsed.confidence === 'high' || parsed.confidence === 'medium'
+          ? parsed.confidence
+          : 'low';
+      const accepted = faceDetected && Boolean(parsed.isOwner) && conf !== 'low';
+      res.json({
+        faceDetected,
+        isOwner: accepted,
+        confidence: conf,
+        reason:
+          parsed.reason?.trim() ||
+          (!faceDetected
+            ? 'Camera me chehra saaf nahi dikha.'
+            : accepted
+              ? 'Owner face verified!'
+              : 'Face match nahi hua.'),
+      });
+    } catch (err) {
+      console.error('Verify face API error:', err);
       res.status(500).json({ error: formatErrorMessage(err) });
     }
   });
@@ -4194,7 +4686,24 @@ async function startServer() {
 
       const allowedVoices = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
       const selectedVoice = allowedVoices.includes(voiceName) ? voiceName : 'Kore';
-      const cacheKey = `${selectedVoice}:${cleanText}`;
+      const lowerTts = cleanText.toLowerCase();
+      const speechStyle =
+        /\b(haha+|hehe+|hahaha|lol|hasi|has raha|lotpot|mazak|chutkula|funny|😂|🤣)\b/.test(lowerTts)
+          ? 'Warm, cheerful, genuinely laughing with light chuckles and upbeat playful energy'
+          : /\b(dukh|afsos|udas|sorry to hear|heartbreak|dil toot|tanha|akela|rona|sad|hurt|bura laga|😢|🥺|💔)\b/.test(lowerTts)
+            ? 'Gentle, deeply empathetic, soft, slow and comforting'
+            : /\b(shabash|proud|garv|kamaal|badhai|congrat|well done|jeete|champion|👏|🏆)\b/.test(lowerTts)
+              ? 'Proud, warm, encouraging and genuinely celebratory'
+              : /\b(scam|fraud|danger|emergency|savdhan|khatra|urgent|warning|112|108|1930|fikar)\b/.test(lowerTts)
+                ? 'Calm, serious, caring and gently protective'
+                : /\b(main hoon na|dhyan rakh|aaram kar|tension mat|thak gaye|take care|saath hoon|chinta mat)\b/.test(lowerTts)
+                  ? 'Affectionate, reassuring, soft, calm and caring like a close friend'
+                  : /\b(arre wah|balle|yay+|awesome|amazing|zabardast|bohot badhiya|khush|happy|🎉|🔥)\b/.test(lowerTts)
+                    ? 'Joyful, enthusiastic, warm, bright and genuinely happy'
+                    : /\b(yaar|chill|masti|mazaa|bhai|😜|😉|😎)\b/.test(lowerTts)
+                      ? 'Lighthearted, witty, smiling and friendly'
+                      : 'Warm, clear, natural, emotionally expressive personal assistant';
+      const cacheKey = `${selectedVoice}:${speechStyle.slice(0, 16)}:${cleanText}`;
 
       const cached = ttsCache.get(cacheKey);
       if (cached) {
@@ -4225,7 +4734,7 @@ async function startServer() {
                 {
                   text: cleanText,
                   speechMetadata: {
-                    style: 'Warm, clear, natural personal assistant',
+                    style: speechStyle,
                   },
                 },
               ],
@@ -5913,6 +6422,101 @@ async function startServer() {
     'test_external_bridge',
   ]);
 
+  app.get('/api/location/search', async (req, res) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 140) : '';
+      if (!q) {
+        res.json({ query: '', results: [] });
+        return;
+      }
+      const userLat = Number(req.query.lat);
+      const userLng = Number(req.query.lng);
+      const hasUserCoords =
+        Number.isFinite(userLat) &&
+        Number.isFinite(userLng) &&
+        Math.abs(userLat) <= 90 &&
+        Math.abs(userLng) <= 180;
+
+      const params = new URLSearchParams({
+        q,
+        format: 'jsonv2',
+        limit: '6',
+        addressdetails: '1',
+      });
+      if (hasUserCoords) {
+        params.set(
+          'viewbox',
+          `${(userLng - 0.5).toFixed(4)},${(userLat + 0.5).toFixed(4)},${(userLng + 0.5).toFixed(4)},${(userLat - 0.5).toFixed(4)}`
+        );
+      }
+
+      const nomResp = await fetch(
+        `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+        {
+          headers: {
+            'User-Agent': 'JarvisPersonalAI/1.0 (free-map-search)',
+            'Accept-Language': 'en,hi',
+          },
+          signal: AbortSignal.timeout(7000),
+        }
+      );
+      if (!nomResp.ok) {
+        res.status(502).json({ error: 'Place search service unavailable right now.' });
+        return;
+      }
+      const raw = (await nomResp.json()) as Array<{
+        place_id?: number;
+        lat?: string;
+        lon?: string;
+        name?: string;
+        display_name?: string;
+        type?: string;
+        category?: string;
+      }>;
+
+      const haversineMeters = (la1: number, ln1: number, la2: number, ln2: number) => {
+        const R = 6371000;
+        const toRad = (v: number) => (v * Math.PI) / 180;
+        const dLat = toRad(la2 - la1);
+        const dLng = toRad(ln2 - ln1);
+        const a =
+          Math.sin(dLat / 2) ** 2 +
+          Math.cos(toRad(la1)) * Math.cos(toRad(la2)) * Math.sin(dLng / 2) ** 2;
+        return Math.round(2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+      };
+
+      const results = (Array.isArray(raw) ? raw : [])
+        .map((item, idx) => {
+          const lat = Number(item.lat);
+          const lng = Number(item.lon);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+          const displayName = String(item.display_name || '').trim();
+          const name =
+            String(item.name || '').trim() ||
+            displayName.split(',')[0]?.trim() ||
+            q;
+          return {
+            id: `nom_${item.place_id || idx}`,
+            name: name.slice(0, 90),
+            displayName: displayName.slice(0, 220),
+            lat,
+            lng,
+            type: String(item.type || item.category || 'place').replace(/_/g, ' '),
+            distanceMeters: hasUserCoords
+              ? haversineMeters(userLat, userLng, lat, lng)
+              : undefined,
+            googleMapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      res.json({ query: q, results });
+    } catch (err) {
+      console.error('Location search error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
   app.get('/api/system/health', async (req, res) => {
     const shouldProbe = req.query.probe === '1' || req.query.probe === 'true';
     const geminiConfigured = Boolean(process.env.GEMINI_API_KEY);
@@ -6128,12 +6732,19 @@ async function startServer() {
       }
 
       const safeMode =
-        mode === 'detect' || mode === 'ocr' || mode === 'describe' || mode === 'security'
+        mode === 'detect' ||
+        mode === 'ocr' ||
+        mode === 'describe' ||
+        mode === 'security' ||
+        mode === 'troubleshoot'
           ? mode
           : 'detect';
       const safePrompt = typeof prompt === 'string' ? prompt.trim().slice(0, 1000) : '';
 
-      const modeInstructions: Record<'detect' | 'ocr' | 'describe' | 'security', string> = {
+      const modeInstructions: Record<
+        'detect' | 'ocr' | 'describe' | 'security' | 'troubleshoot',
+        string
+      > = {
         detect:
           'Perform multi-object neural detection and spatial localization. Identify key objects, people, electronics, tools, text panels, or hazards with accurate [ymin, xmin, ymax, xmax] bounding boxes normalized to 0..1000.',
         ocr:
@@ -6142,6 +6753,8 @@ async function startServer() {
           'Provide a clear, practical scene analysis summarizing objects, environment, spatial layout, lighting, and context.',
         security:
           'Inspect the visual scene for security, access control, hazards, open doors/lights, unidentified persons, or physical safety concerns.',
+        troubleshoot:
+          'Live Troubleshooting Camera Guru mode: Identify the bike/car dashboard warning light, electrical MCB/wiring issue, appliance error code, or laptop/PC error shown. Explain in clear Hinglish inside sceneSummary what went wrong & likely cause. Put numbered safety warnings and step-by-step fix steps inside suggestedAction. Box key fault parts/icons in detectedObjects.',
       };
 
       const ai = getAiClient();
@@ -6347,6 +6960,37 @@ async function startServer() {
       });
     } catch (err) {
       console.error('YouTube resolve error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.get('/api/video/search', async (req, res) => {
+    try {
+      const rawQuery = typeof req.query.q === 'string' ? req.query.q : '';
+      const rawLimit = Number(req.query.limit) || 16;
+      const query = rawQuery.trim() || 'Trending India Hindi Video';
+      const videos = await searchYoutubeVideos(query, rawLimit);
+      res.json({ query, videos });
+    } catch (err) {
+      console.error('Video search GET error:', err);
+      res.status(500).json({ error: formatErrorMessage(err) });
+    }
+  });
+
+  app.post('/api/video/search', async (req, res) => {
+    try {
+      const { query, limit = 16 } = (req.body || {}) as {
+        query?: string;
+        limit?: number;
+      };
+      const cleanQuery =
+        typeof query === 'string' && query.trim()
+          ? query.trim()
+          : 'Trending India Hindi Video';
+      const videos = await searchYoutubeVideos(cleanQuery, limit);
+      res.json({ query: cleanQuery, videos });
+    } catch (err) {
+      console.error('Video search POST error:', err);
       res.status(500).json({ error: formatErrorMessage(err) });
     }
   });
@@ -7092,7 +7736,7 @@ Return ONLY valid JSON with this exact shape:
   "dateIso": "YYYY-MM-DD",
   "totalAmount": 0,
   "category": "Plywood / Laminate | Hardware | Paint & Putty | Electrical | Plumbing | POP / Ceiling | Tiles / Marble | Labour / Transport | Other",
-  "items": [{ "name": "item description", "qty": "e.g. 4 sheets", "amount": 0 }],
+  "items": [{ "name": "item description", "qty": "e.g. 4 sheets", "qtyNum": 4, "unit": "sheets | pcs | kg | sqft | ltr | bag | unit", "unitRate": 0, "amount": 0 }],
   "notes": "short summary of bill (bill no, GST if visible, or key note)"
 }`,
               },
@@ -7111,9 +7755,20 @@ Return ONLY valid JSON with this exact shape:
             .map((it) => {
               const obj = (it || {}) as Record<string, unknown>;
               const amt = Number(obj.amount);
+              const qNum = Number(obj.qtyNum);
+              const uRate = Number(obj.unitRate);
+              const derivedRate =
+                Number.isFinite(uRate) && uRate > 0
+                  ? Math.round(uRate)
+                  : Number.isFinite(amt) && amt > 0 && Number.isFinite(qNum) && qNum > 0
+                    ? Math.round(amt / qNum)
+                    : undefined;
               return {
                 name: String(obj.name || '').trim().slice(0, 100),
                 qty: obj.qty ? String(obj.qty).trim().slice(0, 40) : undefined,
+                qtyNum: Number.isFinite(qNum) && qNum > 0 ? qNum : undefined,
+                unit: obj.unit ? String(obj.unit).trim().slice(0, 20) : undefined,
+                unitRate: derivedRate,
                 amount: Number.isFinite(amt) && amt >= 0 ? Math.round(amt) : undefined,
               };
             })
@@ -7212,7 +7867,12 @@ Return ONLY valid JSON matching this exact shape:
   "estimatedBudgetInr": "realistic Indian ₹ range e.g. ₹85,000 – ₹1,40,000",
   "tintHex": "#E8E0D5",
   "tintOpacity": 0.22,
-  "checklist": ["action step 1", "action step 2", "action step 3", "action step 4"]
+  "checklist": ["action step 1", "action step 2", "action step 3", "action step 4"],
+  "afterOverlaySvg": "<svg viewBox='0 0 1000 700' xmlns='http://www.w3.org/2000/svg'>...transparent architectural interior overlay (cove ceiling warm glow border at top, recessed LED spotlight beams, vertical fluted wood louver panel accents on wall, soft linear LED profile strip, warm ambient floor glow — keep center 50% transparent so underlying room stays visible, NO <script> or external URLs)...</svg>",
+  "boqBreakdown": [
+    { "title": "False Ceiling + Cove LED", "qty": 160, "unit": "sqft", "rate": 95 },
+    { "title": "Wall Putty & Royal Emulsion Paint", "qty": 450, "unit": "sqft", "rate": 24 }
+  ]
 }`,
               },
             ],
@@ -7247,6 +7907,30 @@ Return ONLY valid JSON matching this exact shape:
         ? Math.max(0.08, Math.min(0.45, rawOpacity))
         : 0.22;
 
+      let safeOverlaySvg: string | undefined;
+      if (typeof parsed.afterOverlaySvg === 'string' && parsed.afterOverlaySvg.includes('<svg')) {
+        try {
+          safeOverlaySvg = sanitizeSvgMarkup(parsed.afterOverlaySvg, 1000, 700);
+        } catch {
+          safeOverlaySvg = undefined;
+        }
+      }
+
+      const boqBreakdown = Array.isArray(parsed.boqBreakdown)
+        ? parsed.boqBreakdown
+            .map((b) => {
+              const obj = (b || {}) as Record<string, unknown>;
+              return {
+                title: String(obj.title || '').trim().slice(0, 70),
+                qty: Math.max(1, Number(obj.qty) || 1),
+                unit: String(obj.unit || 'sqft').trim().slice(0, 15),
+                rate: Math.max(0, Math.round(Number(obj.rate) || 0)),
+              };
+            })
+            .filter((b) => b.title && b.rate > 0)
+            .slice(0, 6)
+        : [];
+
       res.json({
         ok: true,
         preview: {
@@ -7265,6 +7949,231 @@ Return ONLY valid JSON matching this exact shape:
           checklist: Array.isArray(parsed.checklist)
             ? parsed.checklist.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 8)
             : [],
+          afterOverlaySvg: safeOverlaySvg,
+          boqBreakdown,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
+    }
+  });
+
+  app.post('/api/life/medical-scan', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        imageBase64?: string;
+        mimeType?: string;
+        question?: string;
+      };
+      const imageBase64 = String(body.imageBase64 || '').trim();
+      const mimeType = String(body.mimeType || 'image/jpeg').trim();
+      const question = String(body.question || '').trim().slice(0, 400);
+
+      const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+      if (!allowedMimes.includes(mimeType)) {
+        res.status(400).json({ error: 'Use a JPEG, PNG, or WebP photo of the prescription/report.' });
+        return;
+      }
+      if (imageBase64.length < 32 || imageBase64.length > 10_500_000) {
+        res.status(400).json({ error: 'Invalid or oversized medical image.' });
+        return;
+      }
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { inlineData: { mimeType, data: imageBase64 } },
+              {
+                text: `You are Jarvis Medical Report & Doctor Prescription Explainer helping a user in simple, easy Hinglish.
+${question ? `User Question: ${question}` : ''}
+
+Inspect the prescription, medicine strip/box, or blood/lab report carefully:
+1. Summarize clearly in plain Hinglish what this document is about and key takeaways.
+2. For lab reports, extract key test markers with values and status ("normal" | "attention" | "high_low") + plain Hinglish explanation.
+3. For prescriptions/medicines, extract each medicine name, dosage, timingLabel (e.g. "Subah-Shaam Khane Ke Baad"), suggestedTimesHHMM (24-hr e.g. ["09:00", "21:00"]), durationDays (number if mentioned), and instruction.
+4. Include any redFlags or caution notes (plus advise consulting a qualified doctor before changing doses).
+
+Return ONLY valid JSON:
+{
+  "documentType": "prescription" | "lab_report" | "medicine_box",
+  "summary": "clear Hinglish summary",
+  "markers": [{ "name": "Hemoglobin", "value": "11.2 g/dL", "status": "attention", "note": "Thoda kam hai" }],
+  "medicines": [{ "name": "Tab Pan-40", "dosage": "1 tab", "timingLabel": "Subah khali pet", "suggestedTimesHHMM": ["07:30"], "durationDays": 5, "instruction": "Before breakfast" }],
+  "redFlags": ["Doctor se confirm zaroor karein"]
+}`,
+              },
+            ],
+          },
+        ],
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.15,
+        },
+      });
+
+      const parsed = parseLooseJsonObject(response.text || '{}');
+      const docType = ['prescription', 'lab_report', 'medicine_box'].includes(
+        String(parsed.documentType || '')
+      )
+        ? (String(parsed.documentType) as 'prescription' | 'lab_report' | 'medicine_box')
+        : 'prescription';
+
+      const markers = Array.isArray(parsed.markers)
+        ? parsed.markers
+            .map((m) => {
+              const obj = (m || {}) as Record<string, unknown>;
+              const st = String(obj.status || 'normal');
+              return {
+                name: String(obj.name || '').trim().slice(0, 80),
+                value: String(obj.value || '').trim().slice(0, 60),
+                status:
+                  st === 'attention' || st === 'high_low'
+                    ? (st as 'attention' | 'high_low')
+                    : ('normal' as const),
+                note: String(obj.note || '').trim().slice(0, 160),
+              };
+            })
+            .filter((m) => m.name)
+            .slice(0, 18)
+        : [];
+
+      const medicines = Array.isArray(parsed.medicines)
+        ? parsed.medicines
+            .map((med) => {
+              const obj = (med || {}) as Record<string, unknown>;
+              const times = Array.isArray(obj.suggestedTimesHHMM)
+                ? obj.suggestedTimesHHMM
+                    .map((t) => String(t || '').trim())
+                    .filter((t) => /^\d{2}:\d{2}$/.test(t))
+                    .slice(0, 4)
+                : ['09:00'];
+              return {
+                name: String(obj.name || '').trim().slice(0, 90),
+                dosage: String(obj.dosage || '1 dose').trim().slice(0, 60),
+                timingLabel: String(obj.timingLabel || 'Daily').trim().slice(0, 80),
+                suggestedTimesHHMM: times.length > 0 ? times : ['09:00'],
+                durationDays:
+                  Number(obj.durationDays) > 0
+                    ? Math.round(Number(obj.durationDays))
+                    : undefined,
+                instruction: obj.instruction
+                  ? String(obj.instruction).trim().slice(0, 120)
+                  : undefined,
+              };
+            })
+            .filter((m) => m.name)
+            .slice(0, 12)
+        : [];
+
+      const redFlags = Array.isArray(parsed.redFlags)
+        ? parsed.redFlags.map((x) => String(x || '').trim()).filter(Boolean).slice(0, 6)
+        : [];
+
+      res.json({
+        ok: true,
+        result: {
+          documentType: docType,
+          summary: String(parsed.summary || '').trim(),
+          markers,
+          medicines,
+          redFlags,
+        },
+      });
+    } catch (err) {
+      res.status(500).json({
+        error: formatErrorMessage(err),
+      });
+    }
+  });
+
+  app.post('/api/assistant/reply-negotiator', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        incomingText?: string;
+        imageBase64?: string;
+        mimeType?: string;
+        goal?: string;
+      };
+      const incomingText = String(body.incomingText || '').trim().slice(0, 6000);
+      const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64.trim() : '';
+      const mimeType = String(body.mimeType || 'image/jpeg').trim();
+      const goal = String(body.goal || '').trim().slice(0, 400);
+
+      if (!incomingText && imageBase64.length < 32) {
+        res.status(400).json({ error: 'Paste a message or upload a chat screenshot first.' });
+        return;
+      }
+
+      const parts: Array<
+        | { text: string }
+        | { inlineData: { mimeType: string; data: string } }
+      > = [];
+
+      if (imageBase64.length >= 32 && ['image/jpeg', 'image/png', 'image/webp'].includes(mimeType)) {
+        parts.push({ inlineData: { mimeType, data: imageBase64 } });
+      }
+
+      parts.push({
+        text: `You are Jarvis Smart Message Negotiator helping the user craft persuasive, natural replies (matching the language/style of the incoming message, typically Hinglish or clean English).
+${incomingText ? `Incoming Message:\n"""\n${incomingText}\n"""` : 'Read the incoming chat/email screenshot attached.'}
+${goal ? `User's Goal: ${goal}` : 'User wants smart balanced options to respond effectively.'}
+
+Create 3 distinct ready-to-send reply drafts:
+1. "polite": Warm, respectful, relationship-friendly
+2. "firm": Clear boundaries, confident, non-pushover
+3. "professional": Crisp, formal, executive & concise
+
+Return ONLY valid JSON:
+{
+  "detectedContext": "1-sentence summary of what the sender wants",
+  "drafts": [
+    { "tone": "polite", "label": "Polite & Warm", "replyText": "...", "whyItWorks": "..." },
+    { "tone": "firm", "label": "Firm & Clear", "replyText": "...", "whyItWorks": "..." },
+    { "tone": "professional", "label": "Short & Professional", "replyText": "...", "whyItWorks": "..." }
+  ]
+}`,
+      });
+
+      const ai = getAiClient();
+      const response = await generateContentWithFallback(ai, {
+        model: 'gemini-3.1-flash-lite',
+        contents: [{ role: 'user', parts }],
+        config: {
+          responseMimeType: 'application/json',
+          temperature: 0.4,
+        },
+      });
+
+      const parsed = parseLooseJsonObject(response.text || '{}');
+      const drafts = Array.isArray(parsed.drafts)
+        ? parsed.drafts
+            .map((d) => {
+              const obj = (d || {}) as Record<string, unknown>;
+              const t = String(obj.tone || 'professional');
+              const tone: 'polite' | 'firm' | 'professional' =
+                t === 'polite' || t === 'firm' ? t : 'professional';
+              return {
+                tone,
+                label: String(obj.label || tone).trim().slice(0, 50),
+                replyText: String(obj.replyText || '').trim(),
+                whyItWorks: String(obj.whyItWorks || '').trim().slice(0, 160),
+              };
+            })
+            .filter((d) => d.replyText)
+            .slice(0, 4)
+        : [];
+
+      res.json({
+        ok: true,
+        result: {
+          detectedContext: String(parsed.detectedContext || 'Incoming message analyzed').trim(),
+          drafts,
         },
       });
     } catch (err) {
@@ -7312,6 +8221,14 @@ Return ONLY valid JSON matching this exact shape:
       ownerAudioBase64?: string;
       ownerMimeType?: string;
       ownerPitchHz?: number;
+      ownerPitchRangeHz?: [number, number];
+      ownerExtraSamples?: Array<{
+        audioBase64: string;
+        mimeType?: string;
+        pitchHz?: number;
+        label?: string;
+      }>;
+      ownerName?: string;
     } = { enabled: false };
     let voiceTurnQueue: Promise<void> = Promise.resolve();
     let liveClientTimeContext: IncomingTimeContext | undefined;
@@ -7346,6 +8263,14 @@ Return ONLY valid JSON matching this exact shape:
             ownerAudioBase64?: string;
             ownerMimeType?: string;
             ownerPitchHz?: number;
+            ownerPitchRangeHz?: [number, number];
+            ownerExtraSamples?: Array<{
+              audioBase64: string;
+              mimeType?: string;
+              pitchHz?: number;
+              label?: string;
+            }>;
+            ownerName?: string;
           };
           profile?: IncomingProfile & { voiceName?: string };
           memories?: Array<{ fact: string; category: string }>;
@@ -7587,7 +8512,12 @@ Return ONLY valid JSON matching this exact shape:
                   'audio/wav',
                   voiceLockConfig.ownerAudioBase64,
                   voiceLockConfig.ownerMimeType || 'audio/wav',
-                  voiceLockConfig.ownerPitchHz
+                  voiceLockConfig.ownerPitchHz,
+                  {
+                    ownerPitchRangeHz: voiceLockConfig.ownerPitchRangeHz,
+                    ownerExtraSamples: voiceLockConfig.ownerExtraSamples,
+                    ownerName: voiceLockConfig.ownerName,
+                  }
                 );
 
                 if (isClosed || !liveSession) return;

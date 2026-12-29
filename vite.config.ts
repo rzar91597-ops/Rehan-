@@ -5,13 +5,54 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
   return {
     plugins: [
       react(),
       tailwindcss(),
-      VitePWA({
-        registerType: 'autoUpdate',
+      ...(command === 'serve'
+        ? [
+            {
+              name: 'disable-stale-pwa-dev-sw',
+              apply: 'serve' as const,
+              configureServer(server: {
+                middlewares: {
+                  use: (
+                    fn: (
+                      req: {url?: string},
+                      res: {
+                        setHeader: (name: string, value: string) => void;
+                        end: (body: string) => void;
+                      },
+                      next: () => void,
+                    ) => void,
+                  ) => void;
+                };
+              }): void {
+                server.middlewares.use((req, res, next) => {
+                  const pathname = (req.url || '').split('?')[0];
+                  if (pathname === '/@vite-plugin-pwa/pwa-entry-point-loaded') {
+                    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+                    res.setHeader('Cache-Control', 'no-store');
+                    res.end('export default function registerDevSW() {}\n');
+                    return;
+                  }
+                  if (pathname === '/dev-sw.js') {
+                    res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+                    res.setHeader('Cache-Control', 'no-store');
+                    res.end(
+                      "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('activate',(e)=>e.waitUntil((async()=>{if(typeof caches!=='undefined'){const keys=await caches.keys();await Promise.all(keys.filter((k)=>k.includes('workbox-precache')).map((k)=>caches.delete(k)));}await self.registration.unregister();const clients=await self.clients.matchAll({type:'window'});for(const c of clients){c.navigate(c.url);}})()));\n",
+                    );
+                    return;
+                  }
+                  next();
+                });
+              },
+            },
+          ]
+        : [
+            VitePWA({
+              registerType: 'autoUpdate',
         includeAssets: [
           'icon.svg',
           'apple-touch-icon.png',
@@ -24,13 +65,24 @@ export default defineConfig(() => {
           name: 'Jarvis — Personal AI',
           short_name: 'Jarvis',
           description:
-            'Your personal AI assistant with live voice, phone calling, background continuity, tasks, notes, and memory.',
+            'All-in-one personal AI assistant with live voice, emotions, video, free map, smart home, hisab, tools & emergency SOS.',
           theme_color: '#070B11',
           background_color: '#070B11',
           display: 'standalone',
-          start_url: '/',
+          display_override: ['standalone', 'window-controls-overlay', 'minimal-ui'],
+          orientation: 'any',
+          start_url: '/?source=pwa',
           scope: '/',
+          lang: 'en-IN',
+          prefer_related_applications: false,
+          categories: ['productivity', 'utilities', 'lifestyle'],
           icons: [
+            {
+              src: '/apple-touch-icon.png',
+              sizes: '180x180',
+              type: 'image/png',
+              purpose: 'any',
+            },
             {
               src: '/pwa-192x192.png',
               sizes: '192x192',
@@ -50,9 +102,35 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Jarvis Chat',
+              short_name: 'Chat',
+              url: '/?view=chat',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Live Voice',
+              short_name: 'Voice',
+              url: '/?view=voice',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Tools & SOS',
+              short_name: 'Tools',
+              url: '/?view=tools',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+            {
+              name: 'Live Map',
+              short_name: 'Map',
+              url: '/?view=location',
+              icons: [{src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png'}],
+            },
+          ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 15 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/api\//, /^\/live/],
           runtimeCaching: [
@@ -91,6 +169,7 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+          ]),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
@@ -101,8 +180,8 @@ export default defineConfig(() => {
           if (error) {
             return;
           }
-          const distDir = path.resolve(__dirname, 'dist');
-          const srcAssets = path.resolve(__dirname, 'src/assets');
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          const srcAssets = path.resolve(import.meta.dirname, 'src/assets');
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
@@ -112,7 +191,7 @@ export default defineConfig(() => {
     ],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, '.'),
+        '@': path.resolve(import.meta.dirname, '.'),
       },
     },
     server: {

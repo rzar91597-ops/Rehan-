@@ -196,6 +196,41 @@
   transform-origin: center;
 }
 
+@keyframes jarvis-gps-pulse {
+  0% {
+    transform: translate(-50%, -50%) scale(0.75);
+    opacity: 0.75;
+  }
+  70% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.4);
+    opacity: 0;
+  }
+}
+
+.jarvis-gps-ring {
+  animation: jarvis-gps-pulse 2s ease-out infinite;
+}
+
+.dark .leaflet-popup-content-wrapper,
+.dark .leaflet-popup-tip {
+  background: #0b1424;
+  color: #e2e8f0;
+  border: 1px solid rgba(56, 189, 248, 0.25);
+}
+
+.dark .leaflet-control-attribution {
+  background: rgba(5, 10, 18, 0.72) !important;
+  color: #94a3b8 !important;
+}
+
+.dark .leaflet-control-attribution a {
+  color: #38bdf8 !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

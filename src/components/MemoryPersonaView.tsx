@@ -2,8 +2,10 @@ import React, { useState } from 'react';
 import { Plus, Trash2, Check } from 'lucide-react';
 import { VoiceLockSection } from './VoiceLockSection';
 import type {
+  EmotionMode,
   LanguageMode,
   MemoryItem,
+  MindMode,
   ToneMode,
   UserProfile,
   VoiceName,
@@ -171,6 +173,44 @@ export function MemoryPersonaView({
             </label>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Jarvis Mind Mode (Har situation me kaisa soche)
+              </span>
+              <select
+                value={profile.mindMode || 'adaptive'}
+                onChange={(e) =>
+                  updateField('mindMode', e.target.value as MindMode)
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#070B11] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-sky-600"
+              >
+                <option value="adaptive">Omni-Mind · Har situation me auto-adapt</option>
+                <option value="strategist">Decision Strategist · Pros/Cons &amp; Plan B</option>
+                <option value="guardian">Calm &amp; Safety Guardian · Emergency Help</option>
+                <option value="mentor">Deep Mentor · Step-by-step Sikhaye</option>
+                <option value="executor">Direct Executor · Seedha Action</option>
+              </select>
+            </label>
+
+            <label className="block space-y-1.5">
+              <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                Emotion Style (Hasi, Dukh, Apnapan)
+              </span>
+              <select
+                value={profile.emotionMode || 'expressive'}
+                onChange={(e) =>
+                  updateField('emotionMode', e.target.value as EmotionMode)
+                }
+                className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#070B11] border border-zinc-200 dark:border-zinc-800 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-sky-600"
+              >
+                <option value="expressive">Full Expressive · Khulkar hase, dukh &amp; care jataye</option>
+                <option value="balanced">Balanced · Natural dosti &amp; warmth</option>
+                <option value="calm">Calm &amp; Subtle · Shant &amp; gentle</option>
+              </select>
+            </label>
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
@@ -192,6 +232,34 @@ export function MemoryPersonaView({
             </label>
 
             <div className="space-y-2">
+              <label className="flex items-center justify-between px-3 py-2 rounded-lg bg-emerald-500/10 border border-emerald-500/35 cursor-pointer">
+                <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+                  On-Demand / Quiet Mode (Sirf jarurat par chalu ho)
+                </span>
+                <input
+                  type="checkbox"
+                  checked={Boolean(profile.onDemandMode)}
+                  onChange={(e) => {
+                    const quiet = e.target.checked;
+                    onUpdateProfile({
+                      ...profile,
+                      onDemandMode: quiet,
+                      ...(quiet
+                        ? {
+                            alwaysActive: false,
+                            backgroundMode: false,
+                            lockScreenMode: false,
+                            lockScreenAlerts: false,
+                            wakeWordEnabled: false,
+                            autoSpeak: false,
+                          }
+                        : {}),
+                    });
+                  }}
+                  className="accent-emerald-600 w-4 h-4"
+                />
+              </label>
+
               <label className="flex items-center justify-between px-3 py-2 rounded-lg bg-zinc-50 dark:bg-[#070B11] border border-zinc-200 dark:border-zinc-800 cursor-pointer">
                 <span className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
                   Always Active (Stay Connected)
@@ -199,7 +267,14 @@ export function MemoryPersonaView({
                 <input
                   type="checkbox"
                   checked={profile.alwaysActive !== false}
-                  onChange={(e) => updateField('alwaysActive', e.target.checked)}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    onUpdateProfile({
+                      ...profile,
+                      alwaysActive: next,
+                      ...(next ? { onDemandMode: false } : {}),
+                    });
+                  }}
                   className="accent-sky-600 w-4 h-4"
                 />
               </label>
@@ -211,7 +286,14 @@ export function MemoryPersonaView({
                 <input
                   type="checkbox"
                   checked={profile.backgroundMode !== false}
-                  onChange={(e) => updateField('backgroundMode', e.target.checked)}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    onUpdateProfile({
+                      ...profile,
+                      backgroundMode: next,
+                      ...(next ? { onDemandMode: false } : {}),
+                    });
+                  }}
                   className="accent-sky-600 w-4 h-4"
                 />
               </label>
@@ -223,7 +305,14 @@ export function MemoryPersonaView({
                 <input
                   type="checkbox"
                   checked={profile.lockScreenMode !== false}
-                  onChange={(e) => updateField('lockScreenMode', e.target.checked)}
+                  onChange={(e) => {
+                    const next = e.target.checked;
+                    onUpdateProfile({
+                      ...profile,
+                      lockScreenMode: next,
+                      ...(next ? { onDemandMode: false } : {}),
+                    });
+                  }}
                   className="accent-sky-600 w-4 h-4"
                 />
               </label>

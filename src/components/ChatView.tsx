@@ -52,6 +52,7 @@ import { GeneratedGraphicCard } from './GeneratedGraphicCard';
 import { GeneratedSongCard } from './GeneratedSongCard';
 import { LocationCard } from './LocationCard';
 import { PhotoGalleryCard } from './PhotoGalleryCard';
+import { detectEmotionFromText } from '../lib/emotionEngine';
 import type {
   Attachment,
   ChatMessage,
@@ -235,14 +236,16 @@ export function ChatView({
   const voiceLockRef = useRef({
     enabled: Boolean(profile.voiceLockEnabled),
     ownerVoicePrint: profile.ownerVoicePrint ?? null,
+    ownerName: profile.userName || '',
   });
 
   useEffect(() => {
     voiceLockRef.current = {
       enabled: Boolean(profile.voiceLockEnabled),
       ownerVoicePrint: profile.ownerVoicePrint ?? null,
+      ownerName: profile.userName || '',
     };
-  }, [profile.voiceLockEnabled, profile.ownerVoicePrint]);
+  }, [profile.voiceLockEnabled, profile.ownerVoicePrint, profile.userName]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -411,6 +414,9 @@ export function ChatView({
                   audioBase64: lockState.ownerVoicePrint.audioBase64,
                   mimeType: lockState.ownerVoicePrint.mimeType,
                   pitchHz: lockState.ownerVoicePrint.pitchHz,
+                  pitchRangeHz: lockState.ownerVoicePrint.pitchRangeHz,
+                  extraSamples: lockState.ownerVoicePrint.extraSamples,
+                  ownerName: lockState.ownerName || undefined,
                 }
               : undefined;
 
@@ -735,8 +741,64 @@ export function ChatView({
                 <span>{openTasksCount} Open Tasks</span>
               </div>
 
-              {onSingSong && (
-                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2 max-w-2xl mx-auto">
+                {[
+                  {
+                    label: 'Faisla Lene Me Madad',
+                    prompt:
+                      'Mujhe ek important faisla lena hai — step-by-step pros, cons, risk aur best recommendation do. Pehle pucho situation kya hai.',
+                  },
+                  {
+                    label: 'Emergency / Help',
+                    prompt:
+                      'Agar emergency situation ho to turant kya karna chahiye? Clear step-by-step safety checklist aur India emergency numbers do.',
+                  },
+                  {
+                    label: 'Stress / Tension',
+                    prompt:
+                      'Mera dimag thoda tense hai — mujhe calm hone me madad karo aur simple steps me cheezein handle karna batao.',
+                  },
+                  {
+                    label: 'Paisa / Budget Plan',
+                    prompt:
+                      'Mera monthly budget aur saving plan banane me madad karo — simple aur practical ₹ breakdown ke saath.',
+                  },
+                  {
+                    label: 'Smart Reply Draft',
+                    prompt:
+                      'Mujhe ek difficult message ka calm, smart aur respectful reply likhna hai — batao kya likhun.',
+                  },
+                  {
+                    label: 'Step-by-Step Plan',
+                    prompt:
+                      'Mere aaj ke important kaam ke liye ek clear, fast step-by-step action plan bana do.',
+                  },
+                  {
+                    label: 'Joke Sunao (Hasi)',
+                    prompt:
+                      'Ek bahut hi mazedaar Hinglish joke sunao aur mere saath khul kar haso!',
+                  },
+                  {
+                    label: 'Aaj Man Udas Hai',
+                    prompt:
+                      'Aaj mera man thoda udas aur thaka hua hai — ek sacche dost ki tarah baat karo.',
+                  },
+                ].map((chip) => (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    onClick={() =>
+                      onSendMessage(chip.prompt, [], {
+                        useWebSearch: false,
+                        thinkingMode: 'smart',
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-sky-500/25 bg-white/90 dark:bg-[#09101B]/90 hover:border-sky-500/50 hover:text-sky-600 dark:hover:text-sky-300 text-xs font-medium text-zinc-700 dark:text-sky-200 whitespace-nowrap transition-colors"
+                  >
+                    <span>{chip.label}</span>
+                  </button>
+                ))}
+                {onSingSong && (
                   <button
                     type="button"
                     onClick={() =>
@@ -745,18 +807,21 @@ export function ChatView({
                         language: 'hindi',
                       })
                     }
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-zinc-200 dark:border-sky-500/25 bg-white dark:bg-[#09101B]/90 hover:border-sky-500/50 text-xs font-medium text-zinc-700 dark:text-sky-200 whitespace-nowrap shrink-0 transition-colors"
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-zinc-200 dark:border-sky-500/25 bg-white/90 dark:bg-[#09101B]/90 hover:border-sky-500/50 text-xs font-medium text-zinc-700 dark:text-sky-200 whitespace-nowrap shrink-0 transition-colors"
                   >
                     <Music className="w-3.5 h-3.5 text-sky-500" />
                     <span>Ek pyara Hindi gana gao</span>
                   </button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           ) : (
             <div className="space-y-8">
               {messages.map((msg) => {
                 const isUser = msg.role === 'user';
+                const emotionMeta = !isUser
+                  ? detectEmotionFromText(msg.content)
+                  : null;
                 return (
                   <article
                     key={msg.id}
@@ -769,6 +834,7 @@ export function ChatView({
                         <JarvisCore
                           size="xs"
                           active={Boolean(msg.isStreaming)}
+                          emotion={emotionMeta?.id || 'calm'}
                           label={assistantName}
                         />
                       </div>
@@ -781,6 +847,15 @@ export function ChatView({
                           : 'flex-1 max-w-full'
                       }`}
                     >
+                      {!isUser && emotionMeta && emotionMeta.id !== 'calm' && !msg.isStreaming && (
+                        <div className="mb-1.5">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10px] font-medium ${emotionMeta.badgeClass}`}
+                          >
+                            {emotionMeta.label}
+                          </span>
+                        </div>
+                      )}
                       {/* Attachments on User Messages */}
                       {msg.attachments && msg.attachments.length > 0 && (
                         <div className="flex flex-wrap gap-2 mb-2.5">

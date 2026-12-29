@@ -28,6 +28,7 @@ import type {
   ExpenseType,
   HazriRecord,
   HazriStatus,
+  LocationSnapshot,
   MaterialStockItem,
   MeasurementNote,
   QuotationLineItem,
@@ -40,6 +41,7 @@ import type {
 interface ContractorViewProps {
   activeSubTab: ContractorSubTab;
   onSubTabChange: (tab: ContractorSubTab) => void;
+  currentLocation?: LocationSnapshot | null;
   sites: ContractorSite[];
   siteExpenses: SiteExpenseItem[];
   onAddSite: (site: Omit<ContractorSite, 'id' | 'createdAt'>) => void;
@@ -139,11 +141,19 @@ export function ContractorView(props: ContractorViewProps) {
         <SitesAndBillsTab
           sites={props.sites}
           siteExpenses={props.siteExpenses}
+          businessProfile={props.businessProfile}
+          workers={props.workers}
+          hazriRecords={props.hazriRecords}
+          dailyReports={props.dailyReports}
+          sitePhotos={props.sitePhotos}
+          snags={props.snags}
+          currentLocation={props.currentLocation}
           onAddSite={props.onAddSite}
           onUpdateSite={props.onUpdateSite}
           onDeleteSite={props.onDeleteSite}
           onAddSiteExpense={props.onAddSiteExpense}
           onDeleteSiteExpense={props.onDeleteSiteExpense}
+          onAddStock={props.onAddStock}
           onAddExpenseToHisab={props.onAddExpenseToHisab}
         />
       )}

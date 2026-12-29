@@ -198,6 +198,7 @@ export function mapToolToPermission(
     case 'send_whatsapp':
     case 'send_sms':
     case 'send_dual_message':
+    case 'send_client_site_report':
       return { permissionId: 'contacts_data', isHighPrivilege: false };
     case 'schedule_calendar_event':
     case 'send_email':
@@ -265,6 +266,7 @@ export function mapToolToPermission(
     case 'manage_expense':
     case 'translate_text':
     case 'toggle_wake_word':
+    case 'log_contractor_action':
       return { permissionId: 'internal_app_control', isHighPrivilege: false };
     case 'read_notifications':
     case 'reply_notification':

@@ -1,10 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Camera,
   CheckCircle2,
+  FileText,
   IndianRupee,
   MapPin,
+  Navigation,
   Phone,
   Plus,
   Receipt,
@@ -13,23 +16,48 @@ import {
   Upload,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/apiBase';
+import {
+  buildClientReportWhatsAppText,
+  printClientProgressReportPdf,
+} from '../../lib/clientReport';
 import { formatInr, formatWhatsAppPhone } from '../../lib/contractorCalc';
+import {
+  compareVendorRates,
+  saveVendorRatesFromBill,
+  type VendorRateAlert,
+} from '../../lib/vendorRates';
 import type {
+  ContractorBusinessProfile,
   ContractorSite,
+  ContractorWorker,
+  DailyWorkReportItem,
   ExpenseType,
+  HazriRecord,
+  LocationSnapshot,
+  MaterialStockItem,
   ScannedBillResult,
   SiteExpenseItem,
+  SitePhotoItem,
   SiteStatus,
+  SnagItem,
 } from '../../types/assistant';
 
 interface SitesAndBillsTabProps {
   sites: ContractorSite[];
   siteExpenses: SiteExpenseItem[];
+  businessProfile: ContractorBusinessProfile;
+  workers: ContractorWorker[];
+  hazriRecords: HazriRecord[];
+  dailyReports: DailyWorkReportItem[];
+  sitePhotos: SitePhotoItem[];
+  snags: SnagItem[];
+  currentLocation?: LocationSnapshot | null;
   onAddSite: (site: Omit<ContractorSite, 'id' | 'createdAt'>) => void;
   onUpdateSite: (id: string, patch: Partial<ContractorSite>) => void;
   onDeleteSite: (id: string) => void;
   onAddSiteExpense: (exp: Omit<SiteExpenseItem, 'id' | 'createdAt'>) => void;
   onDeleteSiteExpense: (id: string) => void;
+  onAddStock: (item: Omit<MaterialStockItem, 'id' | 'updatedAt'>) => void;
   onAddExpenseToHisab: (entry: {
     amount: number;
     type: ExpenseType;
@@ -59,11 +87,19 @@ function todayIso(): string {
 export function SitesAndBillsTab({
   sites,
   siteExpenses,
+  businessProfile,
+  workers,
+  hazriRecords,
+  dailyReports,
+  sitePhotos,
+  snags,
+  currentLocation,
   onAddSite,
   onUpdateSite,
   onDeleteSite,
   onAddSiteExpense,
   onDeleteSiteExpense,
+  onAddStock,
   onAddExpenseToHisab,
 }: SitesAndBillsTabProps) {
   const [projectName, setProjectName] = useState('');
@@ -88,7 +124,9 @@ export function SitesAndBillsTab({
   const [scanLoading, setScanLoading] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
   const [scannedBill, setScannedBill] = useState<ScannedBillResult | null>(null);
+  const [rateAlerts, setRateAlerts] = useState<VendorRateAlert[]>([]);
   const [alsoGlobalHisab, setAlsoGlobalHisab] = useState(true);
+  const [alsoAddStock, setAlsoAddStock] = useState(true);
   const [selectedSiteFilter, setSelectedSiteFilter] = useState<string>('all');
 
   const flash = (msg: string) => {
@@ -152,6 +190,7 @@ export function SitesAndBillsTab({
     if (!file) return;
     setScanError(null);
     setScannedBill(null);
+    setRateAlerts([]);
     if (file.size > 8 * 1024 * 1024) {
       setScanError('Bill file must be 8 MB or smaller.');
       return;
@@ -176,6 +215,7 @@ export function SitesAndBillsTab({
     if (!billFile) return;
     setScanLoading(true);
     setScanError(null);
+    setRateAlerts([]);
     try {
       const res = await apiFetch('/api/contractor/scan-bill', {
         method: 'POST',
@@ -189,7 +229,9 @@ export function SitesAndBillsTab({
       if (!res.ok || !data.ok || !data.bill) {
         throw new Error(data.error || 'Failed to read bill.');
       }
-      setScannedBill(data.bill as ScannedBillResult);
+      const nextBill = data.bill as ScannedBillResult;
+      setScannedBill(nextBill);
+      setRateAlerts(compareVendorRates(nextBill.items, nextBill.vendor));
       if (!scanSiteId && sites[0]) {
         setScanSiteId(sites[0].id);
       }
@@ -230,9 +272,36 @@ export function SitesAndBillsTab({
         dateIso: scannedBill.dateIso || todayIso(),
       });
     }
+    if (alsoAddStock && scannedBill.items.length > 0) {
+      for (const it of scannedBill.items) {
+        const parsedNum =
+          typeof it.qtyNum === 'number' && it.qtyNum > 0
+            ? it.qtyNum
+            : parseFloat(String(it.qty || '').replace(/[^0-9.]/g, '')) || 1;
+        onAddStock({
+          siteId: targetSiteId !== 'general' ? targetSiteId : undefined,
+          itemName: it.name,
+          category: scannedBill.category || 'Material',
+          qty: Math.max(1, Math.round(parsedNum * 10) / 10),
+          unit: it.unit || 'pcs',
+          minAlertQty: 2,
+          supplierName: scannedBill.vendor || undefined,
+        });
+      }
+    }
+    saveVendorRatesFromBill({
+      vendor: scannedBill.vendor || 'Store',
+      dateIso: scannedBill.dateIso || todayIso(),
+      items: scannedBill.items,
+    });
     setScannedBill(null);
+    setRateAlerts([]);
     setBillFile(null);
-    flash('Bill saved to Site Hisab!');
+    flash(
+      alsoAddStock && scannedBill.items.length > 0
+        ? 'Bill saved to Site Hisab, Material Stock & Rate History!'
+        : 'Bill saved to Site Hisab!'
+    );
   };
 
   return (
@@ -464,15 +533,80 @@ export function SitesAndBillsTab({
                   {waPhone && (
                     <a
                       href={`https://wa.me/${waPhone}?text=${encodeURIComponent(
-                        `Namaste ${site.clientName} ji, ${site.projectName} site update: kaam ${site.progressPct}% complete ho gaya hai. Pending balance: ${formatInr(pending)}.`
+                        buildClientReportWhatsAppText({
+                          site,
+                          businessProfile,
+                          siteExpenses,
+                          hazriRecords,
+                          workers,
+                          dailyReports,
+                          snags,
+                          photos: sitePhotos,
+                        })
                       )}`}
                       target="_blank"
                       rel="noreferrer"
                       className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300"
                     >
-                      <Phone className="h-3 w-3" /> Update
+                      <Phone className="h-3 w-3" /> Report WA
                     </a>
                   )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      printClientProgressReportPdf({
+                        site,
+                        businessProfile,
+                        siteExpenses,
+                        hazriRecords,
+                        workers,
+                        dailyReports,
+                        snags,
+                        photos: sitePhotos,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300"
+                  >
+                    <FileText className="h-3 w-3" /> Report PDF
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentLocation) {
+                        onUpdateSite(site.id, {
+                          gpsLat: currentLocation.lat,
+                          gpsLng: currentLocation.lng,
+                          gpsRadiusMeters: site.gpsRadiusMeters || 150,
+                        });
+                        flash(`Pinned GPS for ${site.projectName}!`);
+                      } else if (navigator.geolocation) {
+                        navigator.geolocation.getCurrentPosition(
+                          (pos) => {
+                            onUpdateSite(site.id, {
+                              gpsLat: pos.coords.latitude,
+                              gpsLng: pos.coords.longitude,
+                              gpsRadiusMeters: site.gpsRadiusMeters || 150,
+                            });
+                            flash(`Pinned GPS for ${site.projectName}!`);
+                          },
+                          () => flash('Allow GPS permission to pin site location.')
+                        );
+                      }
+                    }}
+                    title={
+                      typeof site.gpsLat === 'number'
+                        ? `GPS pinned (${site.gpsLat.toFixed(4)}, ${site.gpsLng?.toFixed(4)})`
+                        : 'Pin current GPS for auto arrival briefing'
+                    }
+                    className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${
+                      typeof site.gpsLat === 'number'
+                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                        : 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                    }`}
+                  >
+                    <Navigation className="h-3 w-3" />
+                    {typeof site.gpsLat === 'number' ? 'GPS Saved' : 'Pin GPS'}
+                  </button>
                   {site.address && (
                     <a
                       href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(site.address)}`}
@@ -608,20 +742,45 @@ export function SitesAndBillsTab({
                   <li key={i}>
                     • {it.name}
                     {it.qty ? ` (${it.qty})` : ''}
+                    {it.unitRate ? ` @ ₹${it.unitRate}/${it.unit || 'unit'}` : ''}
                     {it.amount ? ` — ${formatInr(it.amount)}` : ''}
                   </li>
                 ))}
               </ul>
             )}
+            {rateAlerts.length > 0 && (
+              <div className="rounded-lg border border-amber-500/50 bg-amber-500/15 p-2.5 space-y-1">
+                <p className="flex items-center gap-1.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  Vendor Rate Alert (Pichle Bill se Zyada Rate!)
+                </p>
+                {rateAlerts.map((al, idx) => (
+                  <p key={idx} className="text-[11px] text-amber-800 dark:text-amber-200">
+                    • {al.itemName}: Abhi ₹{al.currentRate}/{al.unit} — Pichli baar{' '}
+                    <strong>{al.bestPastVendor}</strong> par ₹{al.bestPastRate}/{al.unit} tha (+{al.pctHigher}% zyada)
+                  </p>
+                ))}
+              </div>
+            )}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200">
-                <input
-                  type="checkbox"
-                  checked={alsoGlobalHisab}
-                  onChange={(e) => setAlsoGlobalHisab(e.target.checked)}
-                />
-                Also add to main Hisab tracker
-              </label>
+              <div className="flex flex-wrap items-center gap-3">
+                <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={alsoGlobalHisab}
+                    onChange={(e) => setAlsoGlobalHisab(e.target.checked)}
+                  />
+                  Add to main Hisab
+                </label>
+                <label className="flex items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200">
+                  <input
+                    type="checkbox"
+                    checked={alsoAddStock}
+                    onChange={(e) => setAlsoAddStock(e.target.checked)}
+                  />
+                  Auto-add to Material Stock
+                </label>
+              </div>
               <button
                 type="button"
                 onClick={handleSaveScannedBill}

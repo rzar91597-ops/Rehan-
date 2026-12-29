@@ -226,7 +226,6 @@ export function CalcAndDesignTab({
       ctx.fillStyle = '#060B14';
       ctx.fillRect(0, 0, w, h);
 
-      // Draw photo scaled to cover left/top area
       const imgH = 480;
       const ratio = Math.max(w / img.width, imgH / img.height);
       const dw = img.width * ratio;
@@ -241,37 +240,57 @@ export function CalcAndDesignTab({
       ctx.fillRect(0, 0, w, imgH);
       ctx.restore();
 
-      // Title strip
-      ctx.fillStyle = '#38BDF8';
-      ctx.font = 'bold 26px sans-serif';
-      ctx.fillText(preview.styleTitle, 32, 530);
-      ctx.fillStyle = '#E2E8F0';
-      ctx.font = '18px sans-serif';
-      ctx.fillText(`Budget: ${preview.estimatedBudgetInr}`, 32, 565);
+      const finalizeCard = () => {
+        ctx.fillStyle = '#38BDF8';
+        ctx.font = 'bold 26px sans-serif';
+        ctx.fillText(preview.styleTitle, 32, 530);
+        ctx.fillStyle = '#E2E8F0';
+        ctx.font = '18px sans-serif';
+        ctx.fillText(`Budget: ${preview.estimatedBudgetInr}`, 32, 565);
 
-      // Swatches
-      preview.palette.forEach((sw, i) => {
-        const x = 32 + i * 204;
-        ctx.fillStyle = sw.hex;
-        ctx.fillRect(x, 595, 180, 62);
-        ctx.strokeStyle = '#334155';
-        ctx.strokeRect(x, 595, 180, 62);
-        ctx.fillStyle = '#F8FAFC';
-        ctx.font = 'bold 14px sans-serif';
-        ctx.fillText(sw.name.slice(0, 20), x, 680);
-        ctx.fillStyle = '#94A3B8';
-        ctx.font = '12px sans-serif';
-        ctx.fillText(`${sw.hex} · ${sw.finish}`, x, 700);
-      });
+        preview.palette.forEach((sw, i) => {
+          const x = 32 + i * 204;
+          ctx.fillStyle = sw.hex;
+          ctx.fillRect(x, 595, 180, 62);
+          ctx.strokeStyle = '#334155';
+          ctx.strokeRect(x, 595, 180, 62);
+          ctx.fillStyle = '#F8FAFC';
+          ctx.font = 'bold 14px sans-serif';
+          ctx.fillText(sw.name.slice(0, 20), x, 680);
+          ctx.fillStyle = '#94A3B8';
+          ctx.font = '12px sans-serif';
+          ctx.fillText(`${sw.hex} · ${sw.finish}`, x, 700);
+        });
 
-      ctx.fillStyle = '#64748B';
-      ctx.font = '14px sans-serif';
-      ctx.fillText('JARVIS Interior Design Concept', 32, 740);
+        ctx.fillStyle = '#64748B';
+        ctx.font = '14px sans-serif';
+        ctx.fillText('JARVIS Interior Design Concept', 32, 740);
 
-      const link = document.createElement('a');
-      link.download = `${preview.styleTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_concept.png`;
-      link.href = canvas.toDataURL('image/png');
-      link.click();
+        const link = document.createElement('a');
+        link.download = `${preview.styleTitle.toLowerCase().replace(/[^a-z0-9]+/g, '_')}_concept.png`;
+        link.href = canvas.toDataURL('image/png');
+        link.click();
+      };
+
+      if (preview.afterOverlaySvg) {
+        const svgImg = new Image();
+        const svgBlob = new Blob([preview.afterOverlaySvg], {
+          type: 'image/svg+xml;charset=utf-8',
+        });
+        const svgUrl = URL.createObjectURL(svgBlob);
+        svgImg.onload = () => {
+          ctx.drawImage(svgImg, 0, 0, w, imgH);
+          URL.revokeObjectURL(svgUrl);
+          finalizeCard();
+        };
+        svgImg.onerror = () => {
+          URL.revokeObjectURL(svgUrl);
+          finalizeCard();
+        };
+        svgImg.src = svgUrl;
+      } else {
+        finalizeCard();
+      }
     };
     img.src = roomPhoto.dataUrl;
   };
@@ -529,20 +548,42 @@ export function CalcAndDesignTab({
               />
               {preview && (
                 <div
-                  className="pointer-events-none absolute inset-y-0 right-0"
+                  className="pointer-events-none absolute inset-0"
                   style={{
-                    left: `${100 - comparePct}%`,
-                    backgroundColor: selectedHex || preview.tintHex,
-                    opacity: preview.tintOpacity,
-                    mixBlendMode: 'multiply',
+                    clipPath: `inset(0 0 0 ${100 - comparePct}%)`,
                   }}
-                />
+                >
+                  <div
+                    className="absolute inset-0"
+                    style={{
+                      backgroundColor: selectedHex || preview.tintHex,
+                      opacity: preview.tintOpacity,
+                      mixBlendMode: 'multiply',
+                    }}
+                  />
+                  {preview.afterOverlaySvg && (
+                    <div
+                      className="absolute inset-0 w-full h-full opacity-85 [&>svg]:w-full [&>svg]:h-full [&>svg]:object-cover"
+                      dangerouslySetInnerHTML={{ __html: preview.afterOverlaySvg }}
+                    />
+                  )}
+                </div>
               )}
               {preview && (
                 <div
                   className="pointer-events-none absolute inset-y-0 w-0.5 bg-sky-400 shadow"
                   style={{ left: `${100 - comparePct}%` }}
                 />
+              )}
+              {preview && (
+                <>
+                  <span className="pointer-events-none absolute top-2 left-2 rounded bg-black/60 px-2 py-0.5 text-[10px] font-semibold text-white">
+                    Before
+                  </span>
+                  <span className="pointer-events-none absolute top-2 right-2 rounded bg-sky-600/85 px-2 py-0.5 text-[10px] font-semibold text-white">
+                    After Ready Look
+                  </span>
+                </>
               )}
             </div>
             {preview && (
@@ -556,7 +597,7 @@ export function CalcAndDesignTab({
                   onChange={(e) => setComparePct(Number(e.target.value))}
                   className="flex-1 accent-sky-500"
                 />
-                <span>Tone Preview ({selectedHex || preview.tintHex})</span>
+                <span>After Ready Look ({selectedHex || preview.tintHex})</span>
               </div>
             )}
           </div>
@@ -633,6 +674,42 @@ export function CalcAndDesignTab({
                   <li key={idx}>{c}</li>
                 ))}
               </ul>
+            )}
+
+            {preview.boqBreakdown && preview.boqBreakdown.length > 0 && (
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-2.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                    Suggested Makeover BOQ ({preview.boqBreakdown.length} items)
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      preview.boqBreakdown?.forEach((b) =>
+                        onAddEstimateToQuote({
+                          title: b.title,
+                          qty: b.qty,
+                          unit: b.unit,
+                          rate: b.rate,
+                        })
+                      );
+                      setCalcToast('Added all makeover BOQ items to Quotation Builder!');
+                      window.setTimeout(() => setCalcToast(null), 2600);
+                    }}
+                    className="flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-700"
+                  >
+                    <Plus className="h-3 w-3" /> Push BOQ to Quote
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-1 text-[11px] text-slate-700 dark:text-slate-200 sm:grid-cols-2">
+                  {preview.boqBreakdown.map((b, idx) => (
+                    <div key={idx} className="flex justify-between gap-2">
+                      <span className="truncate">{b.title} ({b.qty} {b.unit})</span>
+                      <span className="font-semibold shrink-0">{formatInr(b.qty * b.rate)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}

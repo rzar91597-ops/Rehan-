@@ -2,15 +2,18 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Bell,
   BookOpen,
+  Camera,
   Check,
   CheckCircle2,
   Copy,
   Droplets,
   Eye,
   EyeOff,
+  FileHeart,
   Flame,
   GraduationCap,
   KeyRound,
+  Loader2,
   Lock,
   MapPin,
   Mic,
@@ -19,24 +22,34 @@ import {
   Pill,
   Plus,
   RotateCcw,
+  ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
   Unlock,
+  Upload,
   Volume2,
   Wallet,
 } from 'lucide-react';
 import { apiFetch } from '../lib/apiBase';
+import { captureFrontCameraSnapshot } from '../lib/faceLock';
 import {
   extractUpiFromNotifications,
   parseUpiMessage,
 } from '../lib/upiParser';
 import {
+  clearVaultBiometricPinSlot,
   hasEncryptedVault,
+  hasVaultBiometricPinSlot,
+  isVaultBiometricRequired,
+  readVaultBiometricPinSlot,
   saveEncryptedVault,
+  saveVaultBiometricPinSlot,
+  setVaultBiometricRequired,
   unlockEncryptedVault,
   wipeEncryptedVault,
 } from '../lib/vaultCrypto';
+import { captureVadWavTurn } from '../lib/voiceLock';
 import type {
   CallSummaryItem,
   DeviceNotificationItem,
@@ -45,9 +58,12 @@ import type {
   HabitItem,
   HabitKind,
   LifeSubTab,
+  LocationSnapshot,
+  MedicalScanMedicine,
+  MedicalScanResult,
   ParsedUpiTransaction,
   StudyPack,
-  LocationSnapshot,
+  UserProfile,
   VaultCategory,
   VaultEntry,
 } from '../types/assistant';
@@ -94,6 +110,7 @@ interface LifeViewProps {
     dateIso: string;
   }) => void;
   onSpeak: (text: string) => void;
+  profile?: UserProfile;
 }
 
 function todayIso(): string {
@@ -127,6 +144,7 @@ export function LifeView({
   onDismissUpiId,
   onAddExpense,
   onSpeak,
+  profile,
 }: LifeViewProps) {
   const today = todayIso();
 
@@ -138,7 +156,17 @@ export function LifeView({
   const [habitReminder, setHabitReminder] = useState('');
   const [habitToast, setHabitToast] = useState<string | null>(null);
 
-  // ---- Vault State (purely encrypted localStorage) ----
+  // ---- Medical Prescription & Lab AI State ----
+  const medFileRef = useRef<HTMLInputElement | null>(null);
+  const medCamRef = useRef<HTMLInputElement | null>(null);
+  const [medQuestion, setMedQuestion] = useState('');
+  const [medPreviewUrl, setMedPreviewUrl] = useState<string | null>(null);
+  const [medScanning, setMedScanning] = useState(false);
+  const [medError, setMedError] = useState<string | null>(null);
+  const [medResult, setMedResult] = useState<MedicalScanResult | null>(null);
+  const [medAddedNames, setMedAddedNames] = useState<Record<string, boolean>>({});
+
+  // ---- Vault State (purely encrypted localStorage + Owner Voice/Face Gate) ----
   const [vaultExists, setVaultExists] = useState<boolean>(() =>
     hasEncryptedVault()
   );
@@ -149,6 +177,15 @@ export function LifeView({
   const [vaultEntries, setVaultEntries] = useState<VaultEntry[]>([]);
   const [vaultError, setVaultError] = useState<string | null>(null);
   const [vaultBusy, setVaultBusy] = useState(false);
+  const [bioGateOn, setBioGateOn] = useState<boolean>(() =>
+    isVaultBiometricRequired()
+  );
+  const [bioPinLinked, setBioPinLinked] = useState<boolean>(() =>
+    hasVaultBiometricPinSlot()
+  );
+  const [bioVerifiedSession, setBioVerifiedSession] = useState(false);
+  const [bioStatusMsg, setBioStatusMsg] = useState<string | null>(null);
+  const [bioBusy, setBioBusy] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmWipe, setConfirmWipe] = useState(false);
@@ -253,7 +290,238 @@ export function LifeView({
     flashToast(setHabitToast, `"${title}" added to daily tracker.`);
   };
 
+  // ---- Medical Prescription & Lab AI Handlers ----
+  const handlePickMedicalImage = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setMedError(null);
+    setMedScanning(true);
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not read medical photo.'));
+        el.src = objectUrl;
+      });
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+      const w = Math.max(1, Math.round((img.width || 640) * scale));
+      const h = Math.max(1, Math.round((img.height || 480) * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable.');
+      ctx.drawImage(img, 0, 0, w, h);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.86);
+      const commaIdx = dataUrl.indexOf(',');
+      const imageBase64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : '';
+      if (!imageBase64) throw new Error('Image encoding failed.');
+      setMedPreviewUrl(dataUrl);
+
+      const res = await apiFetch('/api/life/medical-scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64,
+          mimeType: 'image/jpeg',
+          question: medQuestion.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok || !data.result) {
+        throw new Error(data.error || 'Could not analyze medical document.');
+      }
+      setMedResult(data.result as MedicalScanResult);
+      setMedAddedNames({});
+    } catch (err) {
+      setMedError(
+        err instanceof Error ? err.message : 'Medical scan failed.'
+      );
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+      setMedScanning(false);
+    }
+  };
+
+  const handleAddMedicineSchedule = (med: MedicalScanMedicine) => {
+    const times =
+      Array.isArray(med.suggestedTimesHHMM) && med.suggestedTimesHHMM.length > 0
+        ? med.suggestedTimesHHMM
+        : ['09:00'];
+    onAddHabit({
+      title: `${med.name}${med.dosage ? ` (${med.dosage})` : ''}`,
+      kind: 'medicine',
+      dailyTarget: times.length,
+      unit: 'dose',
+      reminderTime: times[0],
+      notes: `${med.timingLabel}${med.instruction ? ` · ${med.instruction}` : ''}`,
+    });
+    times.forEach((hhmm) => {
+      onAddAlarm(`${med.name} (${med.dosage || 'Medicine'})`, hhmm);
+    });
+    setMedAddedNames((prev) => ({ ...prev, [med.name]: true }));
+    flashToast(
+      setHabitToast,
+      `"${med.name}" added (${times.join(', ')}) to Medicine & Alarms!`
+    );
+  };
+
+  const handleAddAllMedicines = () => {
+    if (!medResult?.medicines?.length) return;
+    medResult.medicines.forEach((med) => {
+      if (!medAddedNames[med.name]) {
+        handleAddMedicineSchedule(med);
+      }
+    });
+  };
+
   // ---- Vault Handlers ----
+  const hasOwnerVoice = Boolean(profile?.ownerVoicePrint?.audioBase64);
+  const hasOwnerFace = Boolean(profile?.ownerFacePrint?.imageBase64);
+  const hasOwnerBiometrics = hasOwnerVoice || hasOwnerFace;
+
+  const runOwnerBiometricCheck = async (): Promise<boolean> => {
+    if (!hasOwnerBiometrics) {
+      setVaultError(
+        'Pehle Wake & Cloud tab me Voice Lock aur/ya Face Lock enroll karein.'
+      );
+      return false;
+    }
+    setBioBusy(true);
+    setVaultError(null);
+    try {
+      if (hasOwnerVoice && profile?.ownerVoicePrint) {
+        setBioStatusMsg('Step 1: Apni awaaz me kuch bolein (Voice verify ho rahi hai)...');
+        const capturedVoice = await new Promise<{
+          audioBase64: string;
+          mimeType: string;
+          pitchHz?: number;
+        }>((resolve, reject) => {
+          captureVadWavTurn({
+            maxDurationMs: 5500,
+            silenceStopMs: 950,
+            onAudio: (res) => resolve(res),
+            onError: (msg) => reject(new Error(msg)),
+          });
+        });
+        const vRes = await apiFetch('/api/verify-voice', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            audioBase64: capturedVoice.audioBase64,
+            mimeType: capturedVoice.mimeType,
+            ownerAudioBase64: profile.ownerVoicePrint.audioBase64,
+            ownerMimeType: profile.ownerVoicePrint.mimeType,
+            ownerPitchHz: profile.ownerVoicePrint.pitchHz,
+            ownerPitchRangeHz: profile.ownerVoicePrint.pitchRangeHz,
+            ownerExtraSamples: profile.ownerVoicePrint.extraSamples,
+            ownerName: profile.userName,
+          }),
+        });
+        const vData = await vRes.json();
+        if (!vRes.ok || !vData.isOwner) {
+          throw new Error(
+            vData.reason || 'Voice match fail hui — sirf owner unlock kar sakta hai.'
+          );
+        }
+      }
+
+      if (hasOwnerFace && profile?.ownerFacePrint) {
+        setBioStatusMsg(
+          hasOwnerVoice
+            ? 'Voice verified! Step 2: Front camera se face match ho raha hai...'
+            : 'Front camera se face verify ho raha hai...'
+        );
+        const snap = await captureFrontCameraSnapshot();
+        const fRes = await apiFetch('/api/verify-face', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            candidateImageBase64: snap.imageBase64,
+            candidateMimeType: snap.mimeType,
+            ownerImageBase64: profile.ownerFacePrint.imageBase64,
+            ownerMimeType: profile.ownerFacePrint.mimeType,
+            ownerName: profile.userName,
+          }),
+        });
+        const fData = await fRes.json();
+        if (!fRes.ok || !fData.isOwner) {
+          throw new Error(
+            fData.reason || 'Face match fail hua — owner verified nahi hua.'
+          );
+        }
+      }
+
+      setBioVerifiedSession(true);
+      setBioStatusMsg('Owner Voice/Face verified!');
+      return true;
+    } catch (err) {
+      setVaultError(
+        err instanceof Error ? err.message : 'Biometric verification failed.'
+      );
+      setBioStatusMsg(null);
+      return false;
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleBiometricUnlockVault = async () => {
+    const ok = await runOwnerBiometricCheck();
+    if (!ok) return;
+    const savedPin = readVaultBiometricPinSlot();
+    if (!savedPin) {
+      setBioStatusMsg(
+        'Owner verified! Ab 1 baar apna PIN daal kar biometric auto-unlock link karein.'
+      );
+      return;
+    }
+    setVaultBusy(true);
+    try {
+      const entries = await unlockEncryptedVault(savedPin);
+      setVaultEntries(entries);
+      setActivePin(savedPin);
+      setVaultUnlocked(true);
+      setVaultPinInput('');
+      setBioStatusMsg(null);
+    } catch (err) {
+      setVaultError(
+        err instanceof Error
+          ? err.message
+          : 'Saved biometric PIN match nahi hua — PIN manually daalein.'
+      );
+    } finally {
+      setVaultBusy(false);
+    }
+  };
+
+  const handleToggleBiometricGate = () => {
+    if (!hasOwnerBiometrics) {
+      setVaultError(
+        'Biometric lock enable karne ke liye pehle Wake & Cloud tab me Voice ya Face enroll karein.'
+      );
+      return;
+    }
+    if (bioGateOn) {
+      setVaultBiometricRequired(false);
+      clearVaultBiometricPinSlot();
+      setBioGateOn(false);
+      setBioPinLinked(false);
+      setBioStatusMsg('Owner Voice/Face gate disabled.');
+    } else {
+      if (activePin) {
+        saveVaultBiometricPinSlot(activePin);
+        setBioPinLinked(true);
+      }
+      setVaultBiometricRequired(true);
+      setBioGateOn(true);
+      setBioStatusMsg('Owner Voice + Face Vault Lock enabled!');
+    }
+  };
+
   const handleSetupVault = async (e: React.FormEvent) => {
     e.preventDefault();
     setVaultError(null);
@@ -272,6 +540,10 @@ export function LifeView({
       setVaultEntries([]);
       setVaultExists(true);
       setVaultUnlocked(true);
+      if (bioGateOn) {
+        saveVaultBiometricPinSlot(vaultPinInput);
+        setBioPinLinked(true);
+      }
       setVaultPinInput('');
       setVaultPinConfirm('');
     } catch (err) {
@@ -286,13 +558,22 @@ export function LifeView({
   const handleUnlockVault = async (e: React.FormEvent) => {
     e.preventDefault();
     setVaultError(null);
+    if (bioGateOn && hasOwnerBiometrics && !bioVerifiedSession) {
+      const ok = await runOwnerBiometricCheck();
+      if (!ok) return;
+    }
     setVaultBusy(true);
     try {
       const entries = await unlockEncryptedVault(vaultPinInput);
       setVaultEntries(entries);
       setActivePin(vaultPinInput);
       setVaultUnlocked(true);
+      if (hasOwnerBiometrics && (bioGateOn || bioVerifiedSession)) {
+        saveVaultBiometricPinSlot(vaultPinInput);
+        setBioPinLinked(true);
+      }
       setVaultPinInput('');
+      setBioStatusMsg(null);
     } catch (err) {
       setVaultError(
         err instanceof Error ? err.message : 'Incorrect PIN.'
@@ -309,6 +590,8 @@ export function LifeView({
     setRevealedIds({});
     setConfirmWipe(false);
     setVaultError(null);
+    setBioVerifiedSession(false);
+    setBioStatusMsg(null);
   };
 
   const handleAddVaultEntry = async (e: React.FormEvent) => {
@@ -366,6 +649,9 @@ export function LifeView({
     setActivePin(null);
     setConfirmWipe(false);
     setRevealedIds({});
+    setBioGateOn(false);
+    setBioPinLinked(false);
+    setBioVerifiedSession(false);
   };
 
   const handleCopySecret = async (id: string, secret: string) => {
@@ -645,6 +931,204 @@ export function LifeView({
       {/* ============ TAB 1: HABITS, WATER & MEDICINE ============ */}
       {activeSubTab === 'habits' && (
         <div className="space-y-4">
+          {/* Doctor Prescription & Medical Report AI Card (#3) */}
+          <div className="rounded-2xl border border-emerald-500/30 bg-white/95 p-4 shadow-sm dark:border-emerald-500/25 dark:bg-[#0B1220]/95 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-emerald-200">
+                  <FileHeart className="h-4 w-4 text-emerald-500" />
+                  Doctor Prescription &amp; Medical Report AI
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                  Parcha, dawai strip ya blood report scan karein — Hinglish summary, lab alert aur 1-tap medicine alarm paayein.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={medCamRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handlePickMedicalImage}
+                  className="hidden"
+                />
+                <input
+                  ref={medFileRef}
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp,image/*"
+                  onChange={handlePickMedicalImage}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  disabled={medScanning}
+                  onClick={() => medCamRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {medScanning ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Camera className="h-3.5 w-3.5" />}
+                  Camera Scan
+                </button>
+                <button
+                  type="button"
+                  disabled={medScanning}
+                  onClick={() => medFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-500/10 dark:text-emerald-300 disabled:opacity-60"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  Upload Report
+                </button>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={medQuestion}
+              onChange={(e) => setMedQuestion(e.target.value)}
+              placeholder="Optional sawal (e.g. Kaunsi dawai khali pet leni hai? / Hemoglobin normal hai?)"
+              className="w-full rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-xs text-slate-900 focus:border-emerald-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900/70 dark:text-white"
+            />
+
+            {medError && (
+              <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+                {medError}
+              </p>
+            )}
+
+            {medResult && (
+              <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    {medPreviewUrl && (
+                      <img
+                        src={medPreviewUrl}
+                        alt="Medical document"
+                        className="h-12 w-12 rounded-lg border border-slate-300 object-cover dark:border-slate-700"
+                      />
+                    )}
+                    <div>
+                      <span className="rounded bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700 dark:text-emerald-300">
+                        {medResult.documentType.replace('_', ' ')}
+                      </span>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-800 dark:text-slate-200">
+                        {medResult.summary}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onSpeak(medResult.summary)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-500/35 bg-sky-500/10 px-2.5 py-1 text-xs font-medium text-sky-700 dark:text-sky-300"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" />
+                    Speak
+                  </button>
+                </div>
+
+                {medResult.redFlags.length > 0 && (
+                  <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-200 space-y-0.5">
+                    <div className="flex items-center gap-1.5 font-semibold">
+                      <ShieldAlert className="h-3.5 w-3.5 text-amber-500" />
+                      <span>Doctor Caution &amp; Alerts</span>
+                    </div>
+                    {medResult.redFlags.map((flag, i) => (
+                      <p key={i}>• {flag}</p>
+                    ))}
+                  </div>
+                )}
+
+                {medResult.markers.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Lab Test Markers
+                    </p>
+                    <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                      {medResult.markers.map((mk, idx) => (
+                        <div
+                          key={`${mk.name}-${idx}`}
+                          className={`rounded-lg border p-2 text-xs ${
+                            mk.status === 'normal'
+                              ? 'border-emerald-500/30 bg-emerald-500/5'
+                              : 'border-amber-500/40 bg-amber-500/10'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2 font-semibold">
+                            <span className="text-slate-900 dark:text-white">{mk.name}</span>
+                            <span
+                              className={
+                                mk.status === 'normal'
+                                  ? 'text-emerald-600 dark:text-emerald-300'
+                                  : 'text-amber-600 dark:text-amber-300'
+                              }
+                            >
+                              {mk.value || mk.status}
+                            </span>
+                          </div>
+                          {mk.note && (
+                            <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                              {mk.note}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {medResult.medicines.length > 0 && (
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Detected Medicines ({medResult.medicines.length})
+                      </p>
+                      <button
+                        type="button"
+                        onClick={handleAddAllMedicines}
+                        className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-sky-700"
+                      >
+                        <Bell className="h-3 w-3" />
+                        Add All Meds &amp; Alarms
+                      </button>
+                    </div>
+                    <div className="space-y-1.5">
+                      {medResult.medicines.map((med, idx) => {
+                        const added = Boolean(medAddedNames[med.name]);
+                        return (
+                          <div
+                            key={`${med.name}-${idx}`}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white p-2.5 dark:border-slate-700 dark:bg-slate-950/70"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-semibold text-slate-900 dark:text-white">
+                                {med.name} · <span className="text-sky-600 dark:text-sky-300">{med.dosage}</span>
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                                {med.timingLabel} · Alarms: {med.suggestedTimesHHMM.join(', ')}
+                                {med.durationDays ? ` · ${med.durationDays} days` : ''}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={added}
+                              onClick={() => handleAddMedicineSchedule(med)}
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                                added
+                                  ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                  : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              }`}
+                            >
+                              {added ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                              {added ? 'Added' : 'Add & Alarm'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
           <form
             onSubmit={handleSubmitHabit}
             className="rounded-2xl border border-slate-200/80 bg-white/90 p-4 shadow-sm dark:border-sky-500/20 dark:bg-[#0B1220]/90"
@@ -833,17 +1317,39 @@ export function LifeView({
                   Encrypted locally on your device using PBKDF2 + AES-GCM. Plaintext secrets and your PIN are never saved or uploaded.
                 </p>
               </div>
-              {vaultUnlocked && (
-                <button
-                  type="button"
-                  onClick={handleLockVault}
-                  className="flex items-center gap-1 rounded-lg border border-sky-500/40 px-2.5 py-1.5 text-xs font-semibold text-sky-600 hover:bg-sky-500/10 dark:text-sky-300"
-                >
-                  <Lock className="h-3.5 w-3.5" />
-                  Lock Now
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {vaultUnlocked && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleToggleBiometricGate}
+                      className={`flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold ${
+                        bioGateOn
+                          ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : 'border-slate-300 text-slate-600 dark:border-slate-700 dark:text-slate-300'
+                      }`}
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      {bioGateOn ? 'Voice+Face Gate: ON' : 'Enable Voice+Face Lock'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLockVault}
+                      className="flex items-center gap-1 rounded-lg border border-sky-500/40 px-2.5 py-1.5 text-xs font-semibold text-sky-600 hover:bg-sky-500/10 dark:text-sky-300"
+                    >
+                      <Lock className="h-3.5 w-3.5" />
+                      Lock Now
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
+
+            {bioStatusMsg && (
+              <div className="mt-3 rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-2 text-xs text-sky-700 dark:text-sky-200">
+                {bioStatusMsg}
+              </div>
+            )}
 
             {vaultError && (
               <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
@@ -882,19 +1388,51 @@ export function LifeView({
                 </button>
               </form>
             ) : !vaultUnlocked ? (
-              <div className="mt-4 max-w-sm space-y-3">
+              <div className="mt-4 max-w-md space-y-3">
+                {hasOwnerBiometrics && (
+                  <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                          Owner-Only Voice + Face Unlock
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {bioGateOn
+                            ? 'Strict Biometric Gate ON — sirf owner ki awaaz/chehre se khulega.'
+                            : bioPinLinked
+                              ? '1-tap Voice + Face verification se seedha vault kholen.'
+                              : 'Pehle Voice/Face verify karein aur PIN link karein.'}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={bioBusy || vaultBusy}
+                        onClick={() => void handleBiometricUnlockVault()}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                      >
+                        {bioBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Mic className="h-3.5 w-3.5" />}
+                        {bioBusy ? 'Verifying...' : 'Voice + Face Unlock'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
                 <form onSubmit={handleUnlockVault} className="flex gap-2">
                   <input
                     type="password"
                     value={vaultPinInput}
                     onChange={(e) => setVaultPinInput(e.target.value)}
-                    placeholder="Enter Vault PIN"
+                    placeholder={
+                      bioGateOn && hasOwnerBiometrics && !bioVerifiedSession
+                        ? 'Pehle Voice/Face verify ya PIN daalein'
+                        : 'Enter Vault PIN'
+                    }
                     autoComplete="current-password"
                     className="flex-1 rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-sm text-slate-900 focus:border-sky-500 focus:outline-none dark:border-slate-700 dark:bg-slate-900/70 dark:text-white"
                   />
                   <button
                     type="submit"
-                    disabled={vaultBusy}
+                    disabled={vaultBusy || bioBusy}
                     className="flex items-center gap-1.5 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-white hover:bg-sky-600 disabled:opacity-60"
                   >
                     <Unlock className="h-3.5 w-3.5" />

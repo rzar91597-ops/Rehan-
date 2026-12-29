@@ -2,6 +2,7 @@ export type ViewMode =
   | 'chat'
   | 'voice'
   | 'music'
+  | 'videos'
   | 'vision'
   | 'location'
   | 'home'
@@ -15,13 +16,33 @@ export type ViewMode =
   | 'hisab'
   | 'docs'
   | 'life'
-  | 'contractor';
+  | 'contractor'
+  | 'tools';
+
+export interface VideoItem {
+  id: string;
+  source: 'youtube' | 'url' | 'local';
+  title: string;
+  channel?: string;
+  duration?: string;
+  views?: string;
+  published?: string;
+  thumbnailUrl?: string;
+  videoId?: string;
+  url?: string;
+  watchUrl?: string;
+  addedAt?: number;
+}
 
 export type LanguageMode = 'auto' | 'hinglish' | 'english' | 'hindi';
 
 export type ToneMode = 'jarvis' | 'versatile' | 'warm' | 'concise' | 'analytical';
 
 export type ThinkingMode = 'fast' | 'smart' | 'deep';
+
+export type MindMode = 'adaptive' | 'strategist' | 'guardian' | 'mentor' | 'executor';
+
+export type EmotionMode = 'expressive' | 'balanced' | 'calm';
 
 export type VoiceName = 'Kore' | 'Puck' | 'Charon' | 'Fenrir' | 'Zephyr';
 
@@ -123,7 +144,9 @@ export interface ToolAction {
     | 'get_weather_briefing'
     | 'manage_expense'
     | 'translate_text'
-    | 'toggle_wake_word';
+    | 'toggle_wake_word'
+    | 'send_client_site_report'
+    | 'log_contractor_action';
   summary: string;
   args: Record<string, unknown>;
 }
@@ -305,12 +328,30 @@ export interface CallLogItem {
   timestamp: number;
 }
 
+export interface OwnerVoiceSample {
+  audioBase64: string;
+  mimeType: string;
+  recordedAt: number;
+  durationSec: number;
+  pitchHz?: number;
+  label?: string;
+}
+
 export interface OwnerVoicePrint {
   audioBase64: string;
   mimeType: string;
   recordedAt: number;
   durationSec: number;
   pitchHz?: number;
+  pitchRangeHz?: [number, number];
+  extraSamples?: OwnerVoiceSample[];
+}
+
+export interface OwnerFacePrint {
+  imageBase64: string;
+  mimeType: string;
+  capturedAt: number;
+  faceLockEnabled?: boolean;
 }
 
 export interface UserProfile {
@@ -328,9 +369,16 @@ export interface UserProfile {
   lockScreenMode?: boolean;
   lockScreenAlerts?: boolean;
   voiceLockEnabled?: boolean;
+  adaptiveVoiceLearning?: boolean;
   ownerVoicePrint?: OwnerVoicePrint | null;
+  ownerFacePrint?: OwnerFacePrint | null;
   wakeWordEnabled?: boolean;
   wakeWordPhrase?: string;
+  onDemandMode?: boolean;
+  moodAwareMode?: boolean;
+  detectedMood?: 'normal' | 'tired' | 'stressed' | 'focused';
+  mindMode?: MindMode;
+  emotionMode?: EmotionMode;
 }
 
 export type SmartDeviceType =
@@ -416,7 +464,12 @@ export interface SmartRoutine {
   createdAt: number;
 }
 
-export type VisionAnalysisMode = 'detect' | 'ocr' | 'describe' | 'security';
+export type VisionAnalysisMode =
+  | 'detect'
+  | 'ocr'
+  | 'describe'
+  | 'security'
+  | 'troubleshoot';
 
 export interface VisionDetectedObject {
   label: string;
@@ -787,6 +840,9 @@ export interface ContractorSite {
   clientName: string;
   clientPhone?: string;
   address?: string;
+  gpsLat?: number;
+  gpsLng?: number;
+  gpsRadiusMeters?: number;
   budget: number;
   receivedAmount: number;
   progressPct: number;
@@ -901,7 +957,14 @@ export interface ScannedBillResult {
   dateIso: string;
   totalAmount: number;
   category: string;
-  items: { name: string; qty?: string; amount?: number }[];
+  items: {
+    name: string;
+    qty?: string;
+    qtyNum?: number;
+    unit?: string;
+    unitRate?: number;
+    amount?: number;
+  }[];
   notes: string;
 }
 
@@ -917,6 +980,8 @@ export interface RoomPreviewResult {
   tintHex: string;
   tintOpacity: number;
   checklist: string[];
+  afterOverlaySvg?: string;
+  boqBreakdown?: { title: string; qty: number; unit: string; rate: number }[];
 }
 
 export interface DailyWorkReportItem {
@@ -994,3 +1059,123 @@ export interface SnagItem {
   createdAt: number;
 }
 
+export interface MedicalScanMarker {
+  name: string;
+  value: string;
+  status: 'normal' | 'attention' | 'high_low';
+  note: string;
+}
+
+export interface MedicalScanMedicine {
+  name: string;
+  dosage: string;
+  timingLabel: string;
+  suggestedTimesHHMM: string[];
+  durationDays?: number;
+  instruction?: string;
+}
+
+export interface MedicalScanResult {
+  documentType: 'prescription' | 'lab_report' | 'medicine_box';
+  summary: string;
+  markers: MedicalScanMarker[];
+  medicines: MedicalScanMedicine[];
+  redFlags: string[];
+}
+
+export interface ReplyNegotiatorDraft {
+  tone: 'polite' | 'firm' | 'professional';
+  label: string;
+  replyText: string;
+  whyItWorks: string;
+}
+
+export interface ReplyNegotiatorResult {
+  detectedContext: string;
+  drafts: ReplyNegotiatorDraft[];
+}
+
+export interface RecurringBillItem {
+  id: string;
+  title: string;
+  amount: number;
+  category: string;
+  dueDayOfMonth: number;
+  lastPaidMonthIso?: string;
+  active: boolean;
+  note?: string;
+  createdAt: number;
+}
+
+export interface PredictedBillInsight {
+  id: string;
+  title: string;
+  category: string;
+  estimatedAmount: number;
+  dueDayOfMonth: number;
+  daysUntilDue: number;
+  status: 'overdue' | 'due_soon' | 'upcoming' | 'paid';
+  source: 'manual' | 'pattern';
+}
+export type ToolsSubTab = 'sos' | 'pocket' | 'shop' | 'mood' | 'fun';
+
+export interface MedicalIdCard {
+  fullName: string;
+  bloodGroup: string;
+  allergies: string;
+  conditions: string;
+  medications: string;
+  emergencyName: string;
+  emergencyPhone: string;
+  doctorPhone?: string;
+  organDonor?: boolean;
+  notes?: string;
+}
+
+export type ShoppingCategory =
+  | 'Grocery'
+  | 'Kitchen'
+  | 'Medicine'
+  | 'Hardware'
+  | 'Personal'
+  | 'Other';
+
+export interface ShoppingItem {
+  id: string;
+  name: string;
+  qty: string;
+  category: ShoppingCategory;
+  checked: boolean;
+  createdAt: number;
+}
+
+export interface WarrantyItem {
+  id: string;
+  productName: string;
+  brand?: string;
+  purchaseDateIso: string;
+  warrantyMonths: number;
+  amount?: number;
+  serialOrInvoice?: string;
+  seller?: string;
+  billThumbDataUrl?: string;
+  createdAt: number;
+}
+
+export type DiaryMoodId =
+  | 'laughing'
+  | 'excited'
+  | 'happy'
+  | 'calm'
+  | 'tired'
+  | 'stressed'
+  | 'sad'
+  | 'angry';
+
+export interface MoodDiaryEntry {
+  id: string;
+  dateIso: string;
+  mood: DiaryMoodId;
+  note: string;
+  createdAt: number;
+}

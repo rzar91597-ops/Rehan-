@@ -2,7 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BatteryCharging,
   Bell,
+  Bot,
   CheckCircle2,
+  Hand,
   Layers,
   Lock,
   Mic,
@@ -14,6 +16,7 @@ import {
   Server,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Monitor,
   MonitorOff,
   MonitorSmartphone,
@@ -474,6 +477,9 @@ export function LiveVoiceView({
                 ownerAudioBase64: profile.ownerVoicePrint?.audioBase64,
                 ownerMimeType: profile.ownerVoicePrint?.mimeType || 'audio/wav',
                 ownerPitchHz: profile.ownerVoicePrint?.pitchHz,
+                ownerPitchRangeHz: profile.ownerVoicePrint?.pitchRangeHz,
+                ownerExtraSamples: profile.ownerVoicePrint?.extraSamples,
+                ownerName: profile.userName || undefined,
               }
             : { enabled: false },
         })
@@ -1252,6 +1258,9 @@ export function LiveVoiceView({
                   ownerMimeType:
                     activeProfile.ownerVoicePrint?.mimeType || 'audio/wav',
                   ownerPitchHz: activeProfile.ownerVoicePrint?.pitchHz,
+                  ownerPitchRangeHz: activeProfile.ownerVoicePrint?.pitchRangeHz,
+                  ownerExtraSamples: activeProfile.ownerVoicePrint?.extraSamples,
+                  ownerName: activeProfile.userName || undefined,
                 }
               : { enabled: false },
           })
@@ -1664,6 +1673,7 @@ export function LiveVoiceView({
           recordedAt: Date.now(),
           durationSec: sample.durationSec,
           pitchHz: sample.pitchHz,
+          pitchRangeHz: sample.pitchHz ? [sample.pitchHz, sample.pitchHz] : undefined,
         },
       };
       profileRef.current = nextProfile;

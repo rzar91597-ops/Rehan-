@@ -2,12 +2,22 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  Bell,
+  CalendarClock,
+  CheckCircle2,
   Download,
   Plus,
+  Sparkles,
   Trash2,
   Wallet,
 } from 'lucide-react';
-import type { ExpenseItem, ExpenseType } from '../types/assistant';
+import { predictUpcomingBillsAndSavings } from '../lib/billPredictor';
+import type {
+  ExpenseItem,
+  ExpenseType,
+  PredictedBillInsight,
+  RecurringBillItem,
+} from '../types/assistant';
 
 interface HisabViewProps {
   expenses: ExpenseItem[];
@@ -19,6 +29,11 @@ interface HisabViewProps {
     dateIso: string;
   }) => void;
   onDeleteExpense: (id: string) => void;
+  recurringBills?: RecurringBillItem[];
+  onAddRecurringBill?: (bill: Omit<RecurringBillItem, 'id' | 'createdAt'>) => void;
+  onMarkBillPaid?: (bill: PredictedBillInsight) => void;
+  onDeleteRecurringBill?: (id: string) => void;
+  onSetBillReminder?: (bill: PredictedBillInsight) => void;
 }
 
 const EXPENSE_CATEGORIES = [
@@ -47,6 +62,11 @@ export function HisabView({
   expenses,
   onAddExpense,
   onDeleteExpense,
+  recurringBills = [],
+  onAddRecurringBill,
+  onMarkBillPaid,
+  onDeleteRecurringBill,
+  onSetBillReminder,
 }: HisabViewProps) {
   const [type, setType] = useState<ExpenseType>('expense');
   const [amount, setAmount] = useState('');
@@ -56,8 +76,19 @@ export function HisabView({
   const [rangeFilter, setRangeFilter] = useState<'today' | 'month' | 'all'>('month');
   const [typeFilter, setTypeFilter] = useState<'all' | ExpenseType>('all');
 
+  // Recurring Bill / EMI form (#8)
+  const [billTitle, setBillTitle] = useState('');
+  const [billAmount, setBillAmount] = useState('');
+  const [billDueDay, setBillDueDay] = useState('5');
+  const [billCategory, setBillCategory] = useState('Bills');
+
   const currentMonth = todayIso().slice(0, 7);
   const today = todayIso();
+
+  const prediction = useMemo(
+    () => predictUpcomingBillsAndSavings(expenses, recurringBills),
+    [expenses, recurringBills]
+  );
 
   const filtered = useMemo(() => {
     return expenses
@@ -104,6 +135,23 @@ export function HisabView({
     });
     setAmount('');
     setNote('');
+  };
+
+  const handleAddBillSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onAddRecurringBill) return;
+    const numeric = Number(billAmount);
+    const due = Math.min(28, Math.max(1, Math.round(Number(billDueDay) || 5)));
+    if (!billTitle.trim() || !Number.isFinite(numeric) || numeric <= 0) return;
+    onAddRecurringBill({
+      title: billTitle.trim(),
+      amount: Math.round(numeric * 100) / 100,
+      category: billCategory || 'Bills',
+      dueDayOfMonth: due,
+      active: true,
+    });
+    setBillTitle('');
+    setBillAmount('');
   };
 
   const handleExportCsv = () => {
@@ -256,6 +304,169 @@ export function HisabView({
             className="w-full px-3 py-2 text-sm rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200 dark:border-sky-500/25 text-zinc-900 dark:text-sky-100"
           />
         </form>
+
+        {/* Auto-Money, EMI & Bill Predictor (#8) */}
+        <div className="p-4 rounded-xl bg-white dark:bg-[#09101B] border border-sky-500/25 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-display font-semibold text-zinc-900 dark:text-sky-100 flex items-center gap-2">
+                <CalendarClock className="w-4 h-4 text-sky-500" />
+                Auto-Money, EMI &amp; Bill Predictor
+              </h3>
+              <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                Recurring EMI, rent, recharge aur kharch patterns se upcoming bills aur savings predict karta hai.
+              </p>
+            </div>
+            <div className="flex items-center gap-3 text-xs">
+              <span className="px-2.5 py-1 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 font-semibold tabular-nums">
+                Pending Bills: ₹{prediction.pendingThisMonth.toLocaleString('en-IN')}
+              </span>
+              {prediction.avgMonthlySpend > 0 && (
+                <span className="px-2.5 py-1 rounded-lg bg-sky-500/10 border border-sky-500/25 text-sky-700 dark:text-sky-300 font-medium tabular-nums">
+                  Past Avg: ₹{prediction.avgMonthlySpend.toLocaleString('en-IN')}/mo
+                </span>
+              )}
+            </div>
+          </div>
+
+          {onAddRecurringBill && (
+            <form onSubmit={handleAddBillSubmit} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <input
+                type="text"
+                required
+                value={billTitle}
+                onChange={(e) => setBillTitle(e.target.value)}
+                placeholder="Fixed bill / EMI (e.g. Bike EMI, Wifi, Rent)"
+                className="sm:col-span-4 px-3 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200 dark:border-sky-500/25 text-zinc-900 dark:text-sky-100"
+              />
+              <input
+                type="number"
+                required
+                min={1}
+                value={billAmount}
+                onChange={(e) => setBillAmount(e.target.value)}
+                placeholder="Amount ₹"
+                className="sm:col-span-3 px-3 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200 dark:border-sky-500/25 text-zinc-900 dark:text-sky-100 tabular-nums"
+              />
+              <input
+                type="number"
+                min={1}
+                max={28}
+                value={billDueDay}
+                onChange={(e) => setBillDueDay(e.target.value)}
+                placeholder="Due Day (1-28)"
+                title="Due date of month (1-28)"
+                className="sm:col-span-2 px-3 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200 dark:border-sky-500/25 text-zinc-900 dark:text-sky-100 tabular-nums"
+              />
+              <select
+                value={billCategory}
+                onChange={(e) => setBillCategory(e.target.value)}
+                className="sm:col-span-2 px-2 py-1.5 text-xs rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200 dark:border-sky-500/25 text-zinc-900 dark:text-sky-100"
+              >
+                {EXPENSE_CATEGORIES.map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="sm:col-span-1 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-medium flex items-center justify-center"
+                title="Add Recurring Bill"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          )}
+
+          {prediction.upcomingBills.length === 0 ? (
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              Upar apna Rent / EMI / WiFi add karein ya normal Hisab entries daalte rahein — Jarvis automatically recurring bills track karega.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {prediction.upcomingBills.map((bill) => (
+                <div
+                  key={bill.id}
+                  className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200/80 dark:border-sky-500/15"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-semibold text-zinc-900 dark:text-sky-100 truncate">
+                        {bill.title}
+                      </span>
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          bill.status === 'overdue'
+                            ? 'bg-red-500/15 text-red-600 dark:text-red-300'
+                            : bill.status === 'due_soon'
+                              ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                              : bill.status === 'paid'
+                                ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                                : 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                        }`}
+                      >
+                        {bill.status === 'due_soon'
+                          ? `Due in ${bill.daysUntilDue}d`
+                          : bill.status}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-zinc-500 dark:text-zinc-400 tabular-nums">
+                      Est. ₹{bill.estimatedAmount.toLocaleString('en-IN')} · Every {bill.dueDayOfMonth}th · {bill.category}
+                      {bill.source === 'pattern' ? ' · Auto-detected' : ''}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {bill.status !== 'paid' && onMarkBillPaid && (
+                      <button
+                        type="button"
+                        onClick={() => onMarkBillPaid(bill)}
+                        className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium flex items-center gap-1"
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        Mark Paid → Hisab
+                      </button>
+                    )}
+                    {bill.status !== 'paid' && onSetBillReminder && (
+                      <button
+                        type="button"
+                        onClick={() => onSetBillReminder(bill)}
+                        className="px-2 py-1 rounded-md border border-sky-500/35 text-sky-700 dark:text-sky-300 text-[11px] font-medium flex items-center gap-1"
+                      >
+                        <Bell className="w-3 h-3" />
+                        Remind
+                      </button>
+                    )}
+                    {bill.source === 'manual' && onDeleteRecurringBill && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteRecurringBill(bill.id)}
+                        className="p-1 text-zinc-400 hover:text-red-500"
+                        aria-label="Delete recurring bill"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {prediction.savingSuggestions.length > 0 && (
+            <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 space-y-1">
+              <p className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-1">
+                <Sparkles className="w-3.5 h-3.5" />
+                Smart Savings Insights
+              </p>
+              {prediction.savingSuggestions.map((s) => (
+                <p key={s.category} className="text-xs text-emerald-900 dark:text-emerald-100">
+                  • {s.tip}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* Category breakdown */}
         {monthTotals.categories.length > 0 && (

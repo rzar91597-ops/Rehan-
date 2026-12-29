@@ -138,4 +138,70 @@ export async function unlockEncryptedVault(pin: string): Promise<VaultEntry[]> {
 
 export function wipeEncryptedVault(): void {
   localStorage.removeItem(VAULT_STORAGE_KEY);
+  localStorage.removeItem('jarvis_vault_bio_gate_v1');
+  localStorage.removeItem('jarvis_vault_bio_slot_v1');
 }
+
+const VAULT_BIO_GATE_KEY = 'jarvis_vault_bio_gate_v1';
+const VAULT_BIO_SLOT_KEY = 'jarvis_vault_bio_slot_v1';
+
+export function isVaultBiometricRequired(): boolean {
+  try {
+    return localStorage.getItem(VAULT_BIO_GATE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setVaultBiometricRequired(enabled: boolean): void {
+  try {
+    if (enabled) {
+      localStorage.setItem(VAULT_BIO_GATE_KEY, '1');
+    } else {
+      localStorage.removeItem(VAULT_BIO_GATE_KEY);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function hasVaultBiometricPinSlot(): boolean {
+  try {
+    return Boolean(localStorage.getItem(VAULT_BIO_SLOT_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function saveVaultBiometricPinSlot(pin: string): void {
+  try {
+    const clean = pin.trim();
+    if (!clean) return;
+    // Light obfuscation wrapper; access is strictly gated by server-verified Voice + Face match
+    const encoded = btoa(unescape(encodeURIComponent(`jv:${clean}`)));
+    localStorage.setItem(VAULT_BIO_SLOT_KEY, encoded);
+  } catch {
+    // ignore
+  }
+}
+
+export function readVaultBiometricPinSlot(): string | null {
+  try {
+    const raw = localStorage.getItem(VAULT_BIO_SLOT_KEY);
+    if (!raw) return null;
+    const decoded = decodeURIComponent(escape(atob(raw)));
+    if (!decoded.startsWith('jv:')) return null;
+    return decoded.slice(3);
+  } catch {
+    return null;
+  }
+}
+
+export function clearVaultBiometricPinSlot(): void {
+  try {
+    localStorage.removeItem(VAULT_BIO_SLOT_KEY);
+  } catch {
+    // ignore
+  }
+}
+

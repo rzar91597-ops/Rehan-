@@ -28,7 +28,7 @@ interface SidebarProps {
   onCloseMobile: () => void;
 }
 
-const JARVIS_EMBLEM = '/assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png';
+const JARVIS_EMBLEM = '/assets/aistudio/file_00000000360c9211a8480525559cfe49__1__decfccab.png';
 const USER_AVATAR = '/src/assets/images/user_profile_avatar_1796135792556.jpg';
 
 function formatRelativeTime(ts: number): string {
@@ -88,7 +88,7 @@ export function Sidebar({
                 src={JARVIS_EMBLEM}
                 alt={`${assistantName} logo`}
                 onError={() => setLogoError(true)}
-                className="w-full h-full object-cover object-center"
+                className="w-full h-full object-cover object-[50%_18%]"
               />
             </div>
           )}

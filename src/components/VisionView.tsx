@@ -21,6 +21,7 @@ import {
   Monitor,
   MonitorOff,
   Trash2,
+  Volume2,
 } from 'lucide-react';
 import {
   analyzeVideoFrameMetrics,
@@ -65,6 +66,7 @@ interface VisionViewProps {
   ) => void;
   onOpenPermissions: () => void;
   onRefreshBrowserPermissions: () => void;
+  onSpeakText?: (text: string) => void;
 }
 
 const MODE_LABELS: Array<{
@@ -76,6 +78,7 @@ const MODE_LABELS: Array<{
   { id: 'ocr', label: 'OCR / Read', desc: 'Documents, labels & codes' },
   { id: 'describe', label: 'Scene Analysis', desc: 'Full spatial context' },
   { id: 'security', label: 'Security Audit', desc: 'Hazards, doors & safety' },
+  { id: 'troubleshoot', label: 'Repair Guru', desc: 'Bike lights, wires, errors' },
 ];
 
 export function VisionView({
@@ -98,6 +101,7 @@ export function VisionView({
   onRecordAudit,
   onOpenPermissions,
   onRefreshBrowserPermissions,
+  onSpeakText,
 }: VisionViewProps) {
   const [feedSource, setFeedSource] = useState<'camera' | 'screen'>(() =>
     isScreenSharing ? 'screen' : 'camera'
@@ -311,8 +315,10 @@ export function VisionView({
   useEffect(() => {
     if (!activeFeedLive) return;
 
+    let cancelled = false;
+    let inFlight = false;
     let tickCount = 0;
-    const timer = window.setInterval(async () => {
+    const timer = window.setInterval(() => {
       const video = videoRef.current;
       if (!video || video.readyState < 2) return;
 
@@ -327,15 +333,27 @@ export function VisionView({
       }
 
       tickCount += 1;
-      if (tickCount % 4 === 0) {
-        const codes = await detectBarcodesInSource(video);
-        if (codes.length > 0) {
-          setLiveBarcodes(codes);
-        }
+      if (tickCount % 4 === 0 && !inFlight) {
+        inFlight = true;
+        void detectBarcodesInSource(video)
+          .then((codes) => {
+            if (!cancelled && codes.length > 0) {
+              setLiveBarcodes(codes);
+            }
+          })
+          .catch(() => {
+            // Ignore transient frame decode failures
+          })
+          .finally(() => {
+            inFlight = false;
+          });
       }
     }, 250);
 
-    return () => window.clearInterval(timer);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
   }, [activeFeedLive]);
 
   // Draw bounding boxes onto overlay canvas whenever activeScan updates
@@ -1039,7 +1057,11 @@ export function VisionView({
                 type="text"
                 value={customPrompt}
                 onChange={(e) => setCustomPrompt(e.target.value)}
-                placeholder="Optional focus (e.g. Find keys, Read invoice total)"
+                placeholder={
+                  mode === 'troubleshoot'
+                    ? 'e.g. Bike warning light kyu jal rahi hai? / AC E4 error'
+                    : 'Optional focus (e.g. Find keys, Read invoice total)'
+                }
                 className="w-full px-3 py-2 rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-sky-500"
               />
             </div>
@@ -1158,6 +1180,25 @@ export function VisionView({
                         {savedNoteId === activeScan.id ? 'Saved to Notes' : 'Save as Note'}
                       </span>
                     </button>
+
+                    {onSpeakText && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSpeakText(
+                            `${activeScan.sceneSummary}${
+                              activeScan.suggestedAction
+                                ? `. ${activeScan.suggestedAction}`
+                                : ''
+                            }`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 text-xs font-medium"
+                      >
+                        <Volume2 className="w-3.5 h-3.5" />
+                        <span>Speak Fix Steps</span>
+                      </button>
+                    )}
 
                     {onSendToChat && (
                       <button

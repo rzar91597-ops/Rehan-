@@ -10,10 +10,12 @@ import {
   CloudDownload,
   ExternalLink,
   Flashlight,
+  HeartHandshake,
   LogIn,
   LogOut,
   MapPin,
   Mic,
+  Music,
   Newspaper,
   Pause,
   Play,
@@ -23,6 +25,7 @@ import {
   Send,
   Settings,
   Smartphone,
+  Sparkles,
   Sun,
   Timer,
   Trash2,
@@ -33,6 +36,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/apiBase';
 import type { SystemSettingsSection } from '../lib/deviceBridge';
+import { VoiceLockSection } from './VoiceLockSection';
 import type {
   AlarmItem,
   BriefingSnapshot,
@@ -85,12 +89,14 @@ interface HubViewProps {
   onReplyNotification: (key: string, message: string) => Promise<boolean>;
   onClearNotifications: () => void;
   onUpdateWakeWord: (enabled: boolean, phrase: string) => void;
+  onUpdateProfile: (next: UserProfile) => void;
   onCloudSignIn: () => void;
   onCloudSignOut: () => void;
   onCloudPush: () => void;
   onCloudPull: () => void;
   onSpeakText: (text: string) => void;
   onRequestLocation: () => void;
+  onPlayFocusMusic?: () => void;
 }
 
 const TOPICS = [
@@ -147,14 +153,20 @@ export function HubView({
   onReplyNotification,
   onClearNotifications,
   onUpdateWakeWord,
+  onUpdateProfile,
   onCloudSignIn,
   onCloudSignOut,
   onCloudPush,
   onCloudPull,
   onSpeakText,
   onRequestLocation,
+  onPlayFocusMusic,
 }: HubViewProps) {
   const [subTab, setSubTab] = useState<HubSubTab>(preferredSubTab || 'briefing');
+
+  // 4-7-8 Breathing Focus Companion state (#7)
+  const [breathActive, setBreathActive] = useState(false);
+  const [breathSec, setBreathSec] = useState(0);
 
   // Briefing state
   const [city, setCity] = useState<string>(currentLocation?.city || 'Delhi');
@@ -194,6 +206,24 @@ export function HubView({
   useEffect(() => {
     setWakePhraseDraft(profile.wakeWordPhrase || 'Hey Jarvis');
   }, [profile.wakeWordPhrase]);
+
+  useEffect(() => {
+    if (!breathActive) {
+      setBreathSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setBreathSec((prev) => (prev + 1) % 19);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [breathActive]);
+
+  const breathPhase =
+    breathSec < 4
+      ? { label: 'Inhale Slowly', secsLeft: 4 - breathSec, total: 4, pct: ((breathSec + 1) / 4) * 100 }
+      : breathSec < 11
+        ? { label: 'Hold Breath', secsLeft: 11 - breathSec, total: 7, pct: ((breathSec - 3) / 7) * 100 }
+        : { label: 'Exhale Gently', secsLeft: 19 - breathSec, total: 8, pct: ((breathSec - 10) / 8) * 100 };
 
   const loadBriefing = async (
     targetCity?: string,
@@ -464,6 +494,137 @@ export function HubView({
         {/* ================= ALARMS & TIMERS SUB-TAB ================= */}
         {subTab === 'alarms' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Mood & Fatigue-Aware AI + Focus Companion (#7) */}
+            <div className="lg:col-span-2 p-4 rounded-xl bg-white dark:bg-[#09101B] border border-sky-500/30 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-display font-semibold text-zinc-900 dark:text-sky-100 flex items-center gap-2">
+                    <HeartHandshake className="w-4 h-4 text-sky-500" />
+                    Mood-Aware AI &amp; Focus Companion
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Thakan ya stress me Jarvis replies ko chhota aur calm rakhta hai — saath me 4-7-8 breathing aur deep focus presets.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-sky-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={profile.moodAwareMode !== false}
+                    onChange={(e) =>
+                      onUpdateProfile({
+                        ...profile,
+                        moodAwareMode: e.target.checked,
+                      })
+                    }
+                    className="accent-sky-500 w-3.5 h-3.5"
+                  />
+                  Auto Mood Adapt
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="p-3 rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200/80 dark:border-sky-500/15 space-y-2.5">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    Current Mood Tone
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {(
+                      [
+                        { id: 'normal', label: 'Normal / Fresh' },
+                        { id: 'tired', label: 'Tired · Short' },
+                        { id: 'stressed', label: 'Stressed · Calm' },
+                        { id: 'focused', label: 'Deep Focus' },
+                      ] as const
+                    ).map((m) => {
+                      const active = (profile.detectedMood || 'normal') === m.id;
+                      return (
+                        <button
+                          key={m.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateProfile({
+                              ...profile,
+                              detectedMood: m.id,
+                            })
+                          }
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
+                            active
+                              ? 'bg-sky-600 border-sky-500 text-white'
+                              : 'bg-white dark:bg-[#09101B] border-zinc-200 dark:border-sky-500/20 text-zinc-700 dark:text-sky-200'
+                          }`}
+                        >
+                          {m.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => onAddTimer(1500, 'Deep Focus (25m)')}
+                      className="px-2.5 py-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 text-xs font-medium text-sky-700 dark:text-sky-300 flex items-center gap-1"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      25m Deep Work
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onAddTimer(900, 'Focus Sprint (15m)')}
+                      className="px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-sky-500/25 text-xs font-medium text-zinc-700 dark:text-sky-200"
+                    >
+                      15m Sprint
+                    </button>
+                    {onPlayFocusMusic && (
+                      <button
+                        type="button"
+                        onClick={onPlayFocusMusic}
+                        className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium flex items-center gap-1"
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        Calm Focus Music
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-lg bg-zinc-50 dark:bg-[#060B14] border border-zinc-200/80 dark:border-sky-500/15 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                      4-7-8 Relax Breathing
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => setBreathActive((v) => !v)}
+                      className={`px-3 py-1 rounded-lg text-xs font-semibold flex items-center gap-1 ${
+                        breathActive
+                          ? 'bg-rose-600 text-white'
+                          : 'bg-sky-600 text-white hover:bg-sky-500'
+                      }`}
+                    >
+                      {breathActive ? <Pause className="w-3 h-3" /> : <Play className="w-3 h-3" />}
+                      {breathActive ? 'Stop' : 'Start 4-7-8'}
+                    </button>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-zinc-900 dark:text-sky-100">
+                      {breathActive ? breathPhase.label : 'Ready (Inhale 4s · Hold 7s · Exhale 8s)'}
+                    </span>
+                    {breathActive && (
+                      <span className="font-mono font-bold text-sky-600 dark:text-sky-300 tabular-nums">
+                        {breathPhase.secsLeft}s
+                      </span>
+                    )}
+                  </div>
+                  <div className="h-2 rounded-full bg-zinc-200 dark:bg-zinc-800 overflow-hidden">
+                    <div
+                      className="h-full bg-sky-500 transition-all duration-700"
+                      style={{ width: breathActive ? `${Math.min(100, breathPhase.pct)}%` : '0%' }}
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* Alarm & Reminder creator */}
             <div className="p-4 rounded-xl bg-white dark:bg-[#09101B] border border-zinc-200 dark:border-sky-500/20 space-y-4">
               <div className="flex items-center justify-between gap-2">
@@ -1028,8 +1189,47 @@ export function HubView({
                   {profile.wakeWordEnabled ? 'Enabled' : 'Disabled'}
                 </button>
               </div>
+              <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+                    On-Demand / Quiet Mode
+                  </p>
+                  <p className="text-[11px] text-emerald-700/80 dark:text-emerald-300/80">
+                    ON rakhne par Jarvis apne aap nahi bolta ya popup nahi kholta — sirf aapke tap karne par chalta hai.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextQuiet = !profile.onDemandMode;
+                    onUpdateProfile({
+                      ...profile,
+                      onDemandMode: nextQuiet,
+                      ...(nextQuiet
+                        ? {
+                            alwaysActive: false,
+                            backgroundMode: false,
+                            lockScreenMode: false,
+                            lockScreenAlerts: false,
+                            wakeWordEnabled: false,
+                            autoSpeak: false,
+                          }
+                        : {
+                            wakeWordEnabled: true,
+                          }),
+                    });
+                  }}
+                  className={`shrink-0 px-3 py-1 rounded-md text-xs font-medium border ${
+                    profile.onDemandMode
+                      ? 'bg-emerald-600 border-emerald-500 text-white'
+                      : 'bg-white dark:bg-[#060B14] border-zinc-300 dark:border-sky-500/30 text-zinc-700 dark:text-sky-200'
+                  }`}
+                >
+                  {profile.onDemandMode ? 'Quiet ON' : 'Hands-Free'}
+                </button>
+              </div>
               <p className="text-xs text-zinc-600 dark:text-zinc-400">
-                App khule hone par ye phrase bolte hi Jarvis voice mode jag jata hai aur command sunta hai. Live Voice active hone par ye automatically pause ho jata hai.
+                Hands-Free ON karne par bhi ab sirf poora phrase (&quot;Hey Jarvis&quot; / &quot;OK Jarvis&quot;) bolne par hi Jarvis chalu hoga, beech ki baat par nahi.
               </p>
               <div className="flex gap-2">
                 <input
@@ -1043,7 +1243,7 @@ export function HubView({
                   type="button"
                   onClick={() =>
                     onUpdateWakeWord(
-                      Boolean(profile.wakeWordEnabled),
+                      profile.wakeWordEnabled !== false,
                       wakePhraseDraft.trim() || 'Hey Jarvis'
                     )
                   }
@@ -1052,17 +1252,26 @@ export function HubView({
                   Save
                 </button>
               </div>
-              <p className="text-xs text-zinc-500 dark:text-zinc-400">
-                State:{' '}
-                <span className="font-medium text-sky-600 dark:text-sky-300">
-                  {wakeWordListening ? 'Listening for phrase' : 'Standby / Off'}
-                </span>
-              </p>
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                  State:{' '}
+                  <span className="font-medium text-sky-600 dark:text-sky-300">
+                    {wakeWordListening
+                      ? 'Listening (Lock Screen & Screen-Off Ready)'
+                      : 'Standby / Off'}
+                  </span>
+                </p>
+              </div>
               {wakeWordError && (
                 <p className="text-xs text-amber-600 dark:text-amber-300">
                   {wakeWordError}
                 </p>
               )}
+
+              <VoiceLockSection
+                profile={profile}
+                onUpdateProfile={onUpdateProfile}
+              />
             </div>
 
             {/* Cloud Sync */}

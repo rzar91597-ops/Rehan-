@@ -6,13 +6,14 @@ import {
   subscribeBackgroundStateChanges,
   updateBackgroundServiceStatus,
 } from './lib/backgroundMode';
-import { AudioLines, Lock, Mic, MicOff, Monitor, MonitorOff, ShieldAlert, ShieldCheck, X } from 'lucide-react';
+import { AudioLines, Lock, MapPin, Mic, MicOff, Monitor, MonitorOff, ShieldAlert, ShieldCheck, Sparkles, Volume2, X } from 'lucide-react';
 import { Sidebar } from './components/Sidebar';
 import { BottomNavTabs, Header } from './components/Header';
 import { ChatView } from './components/ChatView';
 import { LiveVoiceView, type VoiceHudState } from './components/LiveVoiceView';
 import { LockScreenOverlay } from './components/LockScreenOverlay';
 import { JarvisCore } from './components/JarvisCore';
+import { GeminiWakeOverlay } from './components/GeminiWakeOverlay';
 import { TasksNotesView } from './components/TasksNotesView';
 import { MemoryPersonaView } from './components/MemoryPersonaView';
 import { CallsView, sanitizeTel } from './components/CallsView';
@@ -32,6 +33,8 @@ import { PermissionPromptDialog } from './components/PermissionPromptDialog';
 import { ScreenControlOverlay } from './components/ScreenControlOverlay';
 import { AppLaunchOverlay } from './components/AppLaunchOverlay';
 import { MusicView } from './components/MusicView';
+import { VideoView } from './components/VideoView';
+import { ToolsView } from './components/ToolsView';
 import { MusicPlayerBar } from './components/MusicPlayerBar';
 import {
   GoogleConfirmDialog,
@@ -169,6 +172,17 @@ import {
   runClientDiagnostics,
   subscribeSelfHealIncidents,
 } from './lib/selfHeal';
+import {
+  buildClientReportWhatsAppText,
+  printClientProgressReportPdf,
+} from './lib/clientReport';
+import { formatInr } from './lib/contractorCalc';
+import {
+  enqueueOfflineAction,
+  loadOfflineQueue,
+  removeOfflineAction,
+} from './lib/offlineQueue';
+import { computePitchRangeHz } from './lib/voiceLock';
 import type {
   AiRepairAdvice,
   Attachment,
@@ -189,6 +203,7 @@ import type {
   LocationSnapshot,
   MemoryItem,
   MusicTrack,
+  VideoItem,
   NoteItem,
   PendingAppLaunch,
   PendingPermissionPrompt,
@@ -243,6 +258,8 @@ import type {
   SitePhotoItem,
   SnagItem,
   SubContractItem,
+  PredictedBillInsight,
+  RecurringBillItem,
 } from './types/assistant';
 
 const DEFAULT_PROFILE: UserProfile = {
@@ -255,12 +272,19 @@ const DEFAULT_PROFILE: UserProfile = {
   customInstructions: '',
   voiceName: 'Charon',
   autoSpeak: false,
-  alwaysActive: true,
-  backgroundMode: true,
-  lockScreenMode: true,
+  alwaysActive: false,
+  backgroundMode: false,
+  lockScreenMode: false,
   lockScreenAlerts: false,
   voiceLockEnabled: false,
+  adaptiveVoiceLearning: true,
   ownerVoicePrint: null,
+  ownerFacePrint: null,
+  wakeWordEnabled: false,
+  wakeWordPhrase: 'Hey Jarvis',
+  onDemandMode: true,
+  moodAwareMode: true,
+  detectedMood: 'normal',
 };
 
 function makeThreadTitle(text: string): string {
@@ -286,6 +310,10 @@ export default function App() {
   const [notes, setNotes] = usePersistentState<NoteItem[]>('saathi_notes', []);
   const [expenses, setExpenses] = usePersistentState<ExpenseItem[]>(
     'jarvis_expenses_v1',
+    []
+  );
+  const [recurringBills, setRecurringBills] = usePersistentState<RecurringBillItem[]>(
+    'jarvis_recurring_bills_v1',
     []
   );
   const [alarms, setAlarms] = usePersistentState<AlarmItem[]>(
@@ -484,7 +512,20 @@ export default function App() {
     useState<ScreenTargetHint | null>(null);
   const screenHintTimerRef = useRef<number | null>(null);
 
-  const [activeView, setActiveView] = useState<ViewMode>('chat');
+  const [activeView, setActiveView] = useState<ViewMode>(() => {
+    try {
+      const v = new URLSearchParams(window.location.search).get('view')?.toLowerCase();
+      const allowed: ViewMode[] = [
+        'chat', 'voice', 'music', 'videos', 'vision', 'location',
+        'home', 'apps', 'calls', 'google', 'workspace', 'memory',
+        'permissions', 'hub', 'hisab', 'docs', 'life', 'contractor', 'tools',
+      ];
+      if (v && allowed.includes(v as ViewMode)) return v as ViewMode;
+    } catch {
+      // safe ignore
+    }
+    return 'chat';
+  });
   const [activeConversationId, setActiveConversationId] = useState<
     string | null
   >(() => conversations[0]?.id ?? null);
@@ -531,6 +572,19 @@ export default function App() {
     needsGesture: false,
     isReconnecting: false,
   });
+  const [isJarvisSpeaking, setIsJarvisSpeaking] = useState(false);
+  const [geminiWakeOpen, setGeminiWakeOpen] = useState(false);
+  const [geminiWakeInitialCommand, setGeminiWakeInitialCommand] = useState('');
+  const [geminiWakeReplyText, setGeminiWakeReplyText] = useState('');
+  const lastWakeOpenAtRef = useRef(0);
+  const [siteArrivalBanner, setSiteArrivalBanner] = useState<{
+    site: ContractorSite;
+    openSnagsCount: number;
+    pendingBalance: number;
+    distanceMeters: number;
+  } | null>(null);
+  const siteArrivalNotifiedRef = useRef<Map<string, number>>(new Map());
+  const offlineSyncBusyRef = useRef(false);
   const [permissionsSection, setPermissionsSection] = useState<
     'permissions' | 'self_heal'
   >('permissions');
@@ -561,6 +615,16 @@ export default function App() {
     'jarvis_favorite_tracks_v1',
     []
   );
+  // Built-in Jarvis Video Theater state
+  const [favoriteVideos, setFavoriteVideos] = usePersistentState<VideoItem[]>(
+    'jarvis_favorite_videos_v1',
+    []
+  );
+  const [videoHistory, setVideoHistory] = usePersistentState<VideoItem[]>(
+    'jarvis_video_history_v1',
+    []
+  );
+  const [pendingVideoQuery, setPendingVideoQuery] = useState<string | null>(null);
   const [isMusicPlaying, setIsMusicPlaying] = useState(false);
   const [isMusicSearching, setIsMusicSearching] = useState(false);
   const [musicSearchError, setMusicSearchError] = useState<string | null>(null);
@@ -601,6 +665,14 @@ export default function App() {
   const askedCallsPermOnTabRef = useRef(false);
   const isGeneratingRef = useRef(isGenerating);
   const voiceHudStateRef = useRef(voiceHudState);
+  const contractorSitesRef = useRef(contractorSites);
+  const siteExpensesRef = useRef(siteExpenses);
+  const contractorWorkersRef = useRef(contractorWorkers);
+  const hazriRecordsRef = useRef(hazriRecords);
+  const dailyReportsRef = useRef(dailyReports);
+  const sitePhotosRef = useRef(sitePhotos);
+  const snagsRef = useRef(snags);
+  const businessProfileRef = useRef(businessProfile);
 
   useEffect(() => {
     callLogsRef.current = callLogs;
@@ -609,6 +681,38 @@ export default function App() {
   useEffect(() => {
     contactsRef.current = contacts;
   }, [contacts]);
+
+  useEffect(() => {
+    contractorSitesRef.current = contractorSites;
+  }, [contractorSites]);
+
+  useEffect(() => {
+    siteExpensesRef.current = siteExpenses;
+  }, [siteExpenses]);
+
+  useEffect(() => {
+    contractorWorkersRef.current = contractorWorkers;
+  }, [contractorWorkers]);
+
+  useEffect(() => {
+    hazriRecordsRef.current = hazriRecords;
+  }, [hazriRecords]);
+
+  useEffect(() => {
+    dailyReportsRef.current = dailyReports;
+  }, [dailyReports]);
+
+  useEffect(() => {
+    sitePhotosRef.current = sitePhotos;
+  }, [sitePhotos]);
+
+  useEffect(() => {
+    snagsRef.current = snags;
+  }, [snags]);
+
+  useEffect(() => {
+    businessProfileRef.current = businessProfile;
+  }, [businessProfile]);
 
   useEffect(() => {
     smartDevicesRef.current = smartDevices;
@@ -1023,7 +1127,7 @@ export default function App() {
   }, [refreshBrowserHardwareStatus]);
 
   // Keep native Android foreground background service synchronized with user preference, voice, and music
-  const backgroundActive = profile.backgroundMode !== false;
+  const backgroundActive = !profile.onDemandMode && profile.backgroundMode !== false;
   const isAiSpeakingNow = voiceHudState.aiLevel > 0.05;
   useEffect(() => {
     const assistantTitle = profile.assistantName?.trim() || 'JARVIS';
@@ -1070,7 +1174,13 @@ export default function App() {
               : 'Always Listening · Background Active'
             : voiceHudState.isReconnecting || voiceHudState.status === 'connecting'
               ? 'Voice reconnecting in background...'
-              : 'Background Standby · Tap Open';
+              : wakeWordListening && profile.wakeWordEnabled !== false
+                ? `${profile.wakeWordPhrase || 'Hey Jarvis'}${
+                    profile.voiceLockEnabled && profile.ownerVoicePrint?.audioBase64
+                      ? ' · My Voice Only'
+                      : ''
+                  } · Lock Screen Ready`
+                : 'Background Standby · Tap Open';
     void updateBackgroundServiceStatus({
       title: `${assistantTitle} · Background Active`,
       subtitle,
@@ -1078,6 +1188,11 @@ export default function App() {
   }, [
     backgroundActive,
     profile.assistantName,
+    profile.wakeWordEnabled,
+    profile.wakeWordPhrase,
+    profile.voiceLockEnabled,
+    profile.ownerVoicePrint,
+    wakeWordListening,
     isMusicPlaying,
     musicCurrentIndex,
     musicQueue,
@@ -3585,6 +3700,7 @@ export default function App() {
           'chat',
           'voice',
           'music',
+          'videos',
           'vision',
           'location',
           'home',
@@ -3594,9 +3710,21 @@ export default function App() {
           'workspace',
           'memory',
           'permissions',
+          'hub',
+          'hisab',
+          'docs',
+          'life',
+          'contractor',
+          'tools',
         ];
         const normalized =
-          lowerTarget === 'security' ? 'permissions' : (lowerTarget as ViewMode);
+          lowerTarget === 'security'
+            ? 'permissions'
+            : lowerTarget === 'video'
+              ? 'videos'
+              : lowerTarget === 'toolkit' || lowerTarget === 'sos'
+                ? 'tools'
+                : (lowerTarget as ViewMode);
         if (validViews.includes(normalized)) {
           setActiveView(normalized);
           return `Switched view → ${normalized}`;
@@ -4510,6 +4638,185 @@ export default function App() {
       handleUpdateWakeWord(enabled, phrase);
       return `Wake word ${enabled ? 'enabled' : 'disabled'} ("${phrase}")`;
     }
+    if (name === 'send_client_site_report') {
+      const q = String(args.siteQuery || '').trim().toLowerCase();
+      const channel = String(args.channel || 'whatsapp').toLowerCase();
+      const allSites = contractorSitesRef.current;
+      const site =
+        (q
+          ? allSites.find(
+              (s) =>
+                s.projectName.toLowerCase().includes(q) ||
+                s.clientName.toLowerCase().includes(q)
+            )
+          : allSites[0]) || allSites[0];
+
+      setActiveView('contractor');
+      setContractorSubTab('sites');
+
+      if (!site) {
+        return 'Koi contractor site save nahi hai — Sites tab me pehle site add karein.';
+      }
+
+      const reportData = {
+        site,
+        businessProfile: businessProfileRef.current,
+        siteExpenses: siteExpensesRef.current,
+        hazriRecords: hazriRecordsRef.current,
+        workers: contractorWorkersRef.current,
+        dailyReports: dailyReportsRef.current,
+        snags: snagsRef.current,
+        photos: sitePhotosRef.current,
+      };
+
+      if (channel === 'pdf' || channel === 'both') {
+        printClientProgressReportPdf(reportData);
+      }
+
+      if (channel !== 'pdf') {
+        const message = buildClientReportWhatsAppText(reportData);
+        const phoneDigits = normalizePhoneForWhatsApp(site.clientPhone || '');
+        const waUrl = buildWhatsAppUrl(phoneDigits, message);
+        const nativeUrl = phoneDigits
+          ? `whatsapp://send?phone=${phoneDigits}&text=${encodeURIComponent(message)}`
+          : `whatsapp://send?text=${encodeURIComponent(message)}`;
+        void executeWhatsAppMessage(site.clientPhone || '', message);
+        if (!isNativePhoneBridgeSupported()) {
+          setPendingAppLaunch({
+            id: crypto.randomUUID(),
+            appId: 'whatsapp',
+            appName: 'WhatsApp',
+            actionLabel: `Client Report → ${site.clientName}`,
+            detail: `${site.projectName} (${site.progressPct}% complete)`,
+            url: waUrl,
+            nativeUrl,
+            category: 'communication',
+            isDirectProtocol: false,
+            shareTitle: `Site Report - ${site.projectName}`,
+            shareText: message,
+            createdAt: Date.now(),
+          });
+        }
+      }
+
+      return `Client site report (${channel.toUpperCase()}) ready for ${site.clientName} (${site.projectName})`;
+    }
+    if (name === 'log_contractor_action') {
+      const action = String(args.action || 'open_contractor').toLowerCase();
+      const q = String(args.siteQuery || '').trim().toLowerCase();
+      const allSites = contractorSitesRef.current;
+      const matchedSite =
+        (q
+          ? allSites.find(
+              (s) =>
+                s.projectName.toLowerCase().includes(q) ||
+                s.clientName.toLowerCase().includes(q)
+            )
+          : allSites[0]) || allSites[0];
+
+      setActiveView('contractor');
+
+      if (action === 'mark_hazri') {
+        const workerQ = String(args.workerName || '').trim().toLowerCase();
+        const worker = contractorWorkersRef.current.find((w) =>
+          w.name.toLowerCase().includes(workerQ)
+        );
+        setContractorSubTab('hazri');
+        if (!worker) {
+          return `Worker "${args.workerName || ''}" Hazri list me nahi mila — Hazri tab khol diya hai.`;
+        }
+        const rawStatus = String(args.hazriStatus || 'P').toUpperCase();
+        const status: HazriStatus =
+          rawStatus === 'H' || rawStatus === 'A' ? rawStatus : 'P';
+        const advance = Number(args.advance) || 0;
+        handleUpsertHazri({
+          workerId: worker.id,
+          dateIso: localTodayIso(),
+          status,
+          advance,
+          siteId: matchedSite?.id || worker.siteId,
+          note: typeof args.text === 'string' ? args.text : undefined,
+        });
+        return `Hazri marked · ${worker.name} (${status})${advance > 0 ? ` · Adv ₹${advance}` : ''}`;
+      }
+
+      if (action === 'add_site_expense') {
+        const amount = Math.max(0, Number(args.amount) || 0);
+        const vendor = String(args.vendor || 'Site Supplier').trim();
+        const category = String(args.category || 'Other').trim();
+        const note = String(args.text || vendor).trim();
+        const today = localTodayIso();
+        setContractorSubTab('sites');
+        if (matchedSite) {
+          handleAddSiteExpense({
+            siteId: matchedSite.id,
+            vendor,
+            category,
+            amount,
+            dateIso: today,
+            note,
+          });
+        }
+        if (amount > 0) {
+          handleAddExpense({
+            amount,
+            type: 'expense',
+            category: `Site · ${category}`,
+            note: `${matchedSite?.projectName ? `${matchedSite.projectName}: ` : ''}${vendor} - ${note}`,
+            dateIso: today,
+          });
+        }
+        return `Saved site expense · ₹${amount} (${vendor})`;
+      }
+
+      if (action === 'add_snag') {
+        const room = String(args.room || 'Site').trim();
+        const issue = String(args.text || 'Inspection point').trim();
+        setContractorSubTab('photos');
+        handleAddSnag({
+          siteId: matchedSite?.id,
+          room,
+          issue,
+          priority: 'medium',
+          done: false,
+        });
+        return `Logged snag · ${room}: ${issue}`;
+      }
+
+      if (action === 'add_measurement') {
+        const room = String(args.room || 'Room').trim();
+        const dimensions = args.dimensions ? String(args.dimensions).trim() : undefined;
+        const text = String(args.text || dimensions || 'Site measurement').trim();
+        setContractorSubTab('quotes');
+        handleAddMeasurement({
+          siteId: matchedSite?.id,
+          room,
+          dimensions,
+          text,
+        });
+        return `Saved measurement · ${room}${dimensions ? ` (${dimensions})` : ''}`;
+      }
+
+      if (action === 'add_dpr') {
+        const workDone = String(args.text || 'Site progress logged').trim();
+        const workerCount = Math.max(1, Number(args.workerCount) || 1);
+        const materialNeededTomorrow = args.materialNeeded
+          ? String(args.materialNeeded).trim()
+          : undefined;
+        setContractorSubTab('pnl');
+        handleAddDailyReport({
+          siteId: matchedSite?.id,
+          dateIso: localTodayIso(),
+          workerCount,
+          workDone,
+          materialNeededTomorrow,
+        });
+        return `Saved Daily Report (${workerCount} workers) · "${workDone.slice(0, 40)}"`;
+      }
+
+      setContractorSubTab('sites');
+      return 'Opened Interior Contractor OS';
+    }
     return 'Action completed.';
   };
 
@@ -4687,6 +4994,59 @@ export default function App() {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   };
+
+  const handleAddRecurringBill = useCallback(
+    (bill: Omit<RecurringBillItem, 'id' | 'createdAt'>) => {
+      const next: RecurringBillItem = {
+        ...bill,
+        id: `bill_${crypto.randomUUID().slice(0, 8)}`,
+        createdAt: Date.now(),
+      };
+      setRecurringBills((prev) => [next, ...prev]);
+    },
+    [setRecurringBills]
+  );
+
+  const handleDeleteRecurringBill = useCallback(
+    (id: string) => {
+      setRecurringBills((prev) => prev.filter((b) => b.id !== id));
+    },
+    [setRecurringBills]
+  );
+
+  const handleMarkPredictedBillPaid = useCallback(
+    (bill: PredictedBillInsight) => {
+      const todayStr = localTodayIso();
+      const monthIso = todayStr.slice(0, 7);
+      handleAddExpense({
+        amount: bill.estimatedAmount,
+        type: 'expense',
+        category: bill.category || 'Bills',
+        note: bill.title,
+        dateIso: todayStr,
+      });
+      if (bill.source === 'manual') {
+        setRecurringBills((prev) =>
+          prev.map((b) =>
+            b.id === bill.id ? { ...b, lastPaidMonthIso: monthIso } : b
+          )
+        );
+      }
+    },
+    [handleAddExpense, setRecurringBills]
+  );
+
+  const handleSetBillReminder = useCallback(
+    (bill: PredictedBillInsight) => {
+      handleAddAlarm({
+        label: `Pay ${bill.title} (₹${bill.estimatedAmount}) - Due ${bill.dueDayOfMonth}th`,
+        kind: 'alarm',
+        timeHHMM: '09:00',
+        repeatDaily: false,
+      });
+    },
+    [handleAddAlarm]
+  );
 
   const handleAddHabit = useCallback(
     (item: {
@@ -5117,10 +5477,34 @@ export default function App() {
         ...prev,
         wakeWordEnabled: enabled,
         wakeWordPhrase: cleanPhrase,
+        ...(enabled ? { onDemandMode: false } : {}),
       }));
     },
     [setProfile]
   );
+
+  const handleToggleOnDemandMode = useCallback(() => {
+    setProfile((prev) => {
+      const nextQuiet = !prev.onDemandMode;
+      if (nextQuiet) {
+        return {
+          ...prev,
+          onDemandMode: true,
+          alwaysActive: false,
+          backgroundMode: false,
+          lockScreenMode: false,
+          lockScreenAlerts: false,
+          wakeWordEnabled: false,
+          autoSpeak: false,
+        };
+      }
+      return {
+        ...prev,
+        onDemandMode: false,
+        wakeWordEnabled: true,
+      };
+    });
+  }, [setProfile]);
 
   const handleSpeakQuick = useCallback(
     async (text: string) => {
@@ -5142,6 +5526,9 @@ export default function App() {
             const audio = new Audio(
               `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`
             );
+            setIsJarvisSpeaking(true);
+            audio.onended = () => setIsJarvisSpeaking(false);
+            audio.onerror = () => setIsJarvisSpeaking(false);
             await audio.play();
             return;
           }
@@ -5154,8 +5541,13 @@ export default function App() {
           window.speechSynthesis.cancel();
           const utter = new SpeechSynthesisUtterance(clean);
           utter.lang = /[\u0900-\u097F]/.test(clean) ? 'hi-IN' : 'en-IN';
+          setIsJarvisSpeaking(true);
+          utter.onstart = () => setIsJarvisSpeaking(true);
+          utter.onend = () => setIsJarvisSpeaking(false);
+          utter.onerror = () => setIsJarvisSpeaking(false);
           window.speechSynthesis.speak(utter);
         } catch {
+          setIsJarvisSpeaking(false);
           // Ignore TTS error
         }
       }
@@ -5305,6 +5697,17 @@ export default function App() {
       if (!action) return;
       if (action === 'voice') {
         setActiveView('voice');
+      } else if (action === 'voice_wake' || action.startsWith('voice_wake:')) {
+        const wakeCmd = action.startsWith('voice_wake:')
+          ? action.slice('voice_wake:'.length).trim()
+          : '';
+        const now = Date.now();
+        if (now - lastWakeOpenAtRef.current > 1800) {
+          lastWakeOpenAtRef.current = now;
+          setGeminiWakeInitialCommand(wakeCmd);
+          setGeminiWakeReplyText('');
+          setGeminiWakeOpen(true);
+        }
       } else if (action === 'hisab') {
         setActiveView('hisab');
       } else if (action === 'torch') {
@@ -5325,7 +5728,7 @@ export default function App() {
 
   // Location-Based Reminders (Geofencing) Haversine check
   useEffect(() => {
-    if (!currentLocation || geofences.length === 0) return;
+    if (profile.onDemandMode || !currentLocation || geofences.length === 0) return;
     const now = Date.now();
     const COOLDOWN_MS = 10 * 60_000;
     let changed = false;
@@ -5367,11 +5770,104 @@ export default function App() {
     if (changed) {
       setGeofences(next);
     }
-  }, [currentLocation, geofences, setGeofences]);
+  }, [currentLocation, geofences, setGeofences, profile.onDemandMode]);
 
-  // Custom Wake Word lifecycle (pauses while Live Voice is active)
+  // One-time migration: switch existing noisy installs to Quiet / On-Demand Mode
   useEffect(() => {
-    if (!profile.wakeWordEnabled) {
+    try {
+      const FLAG = 'jarvis_ondemand_default_v1';
+      if (localStorage.getItem(FLAG) === '1') return;
+      localStorage.setItem(FLAG, '1');
+      setProfile((prev) => ({
+        ...prev,
+        onDemandMode: true,
+        alwaysActive: false,
+        backgroundMode: false,
+        lockScreenMode: false,
+        lockScreenAlerts: false,
+        wakeWordEnabled: false,
+        autoSpeak: false,
+      }));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [setProfile]);
+
+  // Self-Learning Owner Voice: slowly expand pitch tolerance when owner passes high-confidence check
+  const handleAdaptivePitchSample = useCallback(
+    (pitchHz: number) => {
+      if (!Number.isFinite(pitchHz) || pitchHz < 65 || pitchHz > 340) return;
+      setProfile((prev) => {
+        if (prev.adaptiveVoiceLearning === false || !prev.ownerVoicePrint) {
+          return prev;
+        }
+        const vp = prev.ownerVoicePrint;
+        const basePitch = vp.pitchHz || pitchHz;
+        const [curMin, curMax] = vp.pitchRangeHz || [basePitch, basePitch];
+        const candidateRange = computePitchRangeHz([curMin, curMax, pitchHz]);
+        if (!candidateRange) return prev;
+        const nextMin = Math.max(Math.max(65, basePitch - 25), candidateRange[0]);
+        const nextMax = Math.min(Math.min(340, basePitch + 25), candidateRange[1]);
+        if (nextMin === curMin && nextMax === curMax && vp.pitchRangeHz) {
+          return prev;
+        }
+        return {
+          ...prev,
+          ownerVoicePrint: {
+            ...vp,
+            pitchRangeHz: [nextMin, nextMax],
+          },
+        };
+      });
+    },
+    [setProfile]
+  );
+
+  // Site GPS Arrival Detector: auto-brief owner when arriving within pinned site radius (suppressed in Quiet / On-Demand Mode)
+  useEffect(() => {
+    if (profile.onDemandMode || !currentLocation || contractorSites.length === 0) return;
+    const now = Date.now();
+    const COOLDOWN_MS = 4 * 60 * 60_000;
+
+    for (const site of contractorSites) {
+      if (typeof site.gpsLat !== 'number' || typeof site.gpsLng !== 'number') continue;
+      const radius = site.gpsRadiusMeters || 150;
+      const dist = distanceMeters(
+        currentLocation.lat,
+        currentLocation.lng,
+        site.gpsLat,
+        site.gpsLng
+      );
+      if (dist <= radius) {
+        const lastNotified = siteArrivalNotifiedRef.current.get(site.id) || 0;
+        if (now - lastNotified < COOLDOWN_MS) continue;
+        siteArrivalNotifiedRef.current.set(site.id, now);
+        const openSnagsCount = snagsRef.current.filter(
+          (sn) => sn.siteId === site.id && !sn.done
+        ).length;
+        const pendingBalance = Math.max(
+          0,
+          (site.budget || 0) - (site.receivedAmount || 0)
+        );
+        setSiteArrivalBanner({
+          site,
+          openSnagsCount,
+          pendingBalance,
+          distanceMeters: Math.round(dist),
+        });
+        if (profileRef.current.autoSpeak) {
+          void handleSpeakQuick(
+            `Welcome to ${site.projectName} site, ${profileRef.current.addressAs || 'Sir'}. Aapke ${openSnagsCount} open snag points hain aur client balance ${formatInr(pendingBalance)} baaki hai.`
+          );
+        }
+        break;
+      }
+    }
+  }, [currentLocation, contractorSites, handleSpeakQuick, profile.onDemandMode]);
+
+  // Custom Wake Word lifecycle (only active when user enables Hands-Free mode)
+  useEffect(() => {
+    if (profile.onDemandMode || profile.wakeWordEnabled === false) {
       wakeWordRef.current?.stop();
       wakeWordRef.current = null;
       setWakeWordListening(false);
@@ -5382,16 +5878,14 @@ export default function App() {
     const controller = new WakeWordController({
       phrase: profile.wakeWordPhrase || 'Hey Jarvis',
       onWake: (command) => {
-        playAlarmChime();
-        if (command) {
-          setActiveView('chat');
-          void handleSendMessage(command, [], {
-            useWebSearch: false,
-            thinkingMode: 'fast',
-          });
-        } else {
-          setActiveView('voice');
+        const now = Date.now();
+        if (now - lastWakeOpenAtRef.current < 1800) {
+          return;
         }
+        lastWakeOpenAtRef.current = now;
+        setGeminiWakeInitialCommand(command);
+        setGeminiWakeReplyText('');
+        setGeminiWakeOpen(true);
       },
       onStatus: (listening, err) => {
         setWakeWordListening(listening);
@@ -5400,19 +5894,20 @@ export default function App() {
       },
     });
     wakeWordRef.current = controller;
-    controller.start();
+    void controller.start();
 
     return () => {
       controller.stop();
       wakeWordRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile.wakeWordEnabled, profile.wakeWordPhrase]);
+  }, [profile.onDemandMode, profile.wakeWordEnabled, profile.wakeWordPhrase]);
 
   useEffect(() => {
     const ctrl = wakeWordRef.current;
     if (!ctrl) return;
     if (
+      geminiWakeOpen ||
       voiceHudState.status === 'active' ||
       voiceHudState.status === 'connecting' ||
       activeView === 'voice'
@@ -5421,7 +5916,7 @@ export default function App() {
     } else {
       ctrl.resume();
     }
-  }, [voiceHudState.status, activeView]);
+  }, [voiceHudState.status, activeView, geminiWakeOpen]);
 
   const handleSearchPhotos = async (
     query: string,
@@ -5903,10 +6398,18 @@ export default function App() {
   const handleSendMessage = async (
     text: string,
     attachments: Attachment[],
-    options: { useWebSearch: boolean; thinkingMode: ThinkingMode },
+    options: {
+      useWebSearch: boolean;
+      thinkingMode: ThinkingMode;
+      speakReply?: boolean;
+      onReplyChunk?: (accumulated: string) => void;
+      skipOfflineQueue?: boolean;
+    },
     overrideBase?: { convId: string; historyBeforeTurn: ChatMessage[]; reuseUserMsg?: ChatMessage }
-  ) => {
-    if (isGenerating) return;
+  ): Promise<boolean> => {
+    if (isGeneratingRef.current) return false;
+    let finalAssistantText = '';
+    let completedSuccessfully = true;
 
     const now = Date.now();
     const userMessage: ChatMessage =
@@ -5929,7 +6432,7 @@ export default function App() {
       sources: [],
     };
 
-    let targetConvId = overrideBase?.convId || activeConversationId;
+    let targetConvId = overrideBase?.convId || activeConversationIdRef.current;
     let historyBeforeTurn: ChatMessage[] = overrideBase?.historyBeforeTurn || [];
 
     if (overrideBase) {
@@ -5948,7 +6451,7 @@ export default function App() {
             : c
         )
       );
-    } else if (!targetConvId || !conversations.some((c) => c.id === targetConvId)) {
+    } else if (!targetConvId || !conversationsRef.current.some((c) => c.id === targetConvId)) {
       targetConvId = crypto.randomUUID();
       const newConv: Conversation = {
         id: targetConvId,
@@ -5959,7 +6462,7 @@ export default function App() {
       setConversations((prev) => [newConv, ...prev]);
       setActiveConversationId(targetConvId);
     } else {
-      const existing = conversations.find((c) => c.id === targetConvId);
+      const existing = conversationsRef.current.find((c) => c.id === targetConvId);
       historyBeforeTurn = existing?.messages || [];
       setConversations((prev) =>
         prev.map((c) =>
@@ -5998,21 +6501,38 @@ export default function App() {
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
+    isGeneratingRef.current = true;
     setIsGenerating(true);
 
-    // Offline Mode: run local Hinglish/English command router immediately if offline
+    // Offline Mode: run local router immediately OR queue complex AI/contractor commands for auto-sync
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       const localReply = executeOfflineLocalCommand(text);
+      let offlineMsg = localReply || '';
+      if (!localReply) {
+        if (!options.skipOfflineQueue && text.trim()) {
+          enqueueOfflineAction(text);
+          window.dispatchEvent(new CustomEvent('jarvis_offline_queue_updated'));
+          offlineMsg =
+            'Basement / No-Network Offline Mode: Aapka command queue me save kar liya hai — network aate hi auto-sync hokar execute ho jayega.';
+        } else {
+          offlineMsg =
+            'Offline mode: Internet band hai. Main offline alarm, timer, torch, volume, brightness, ringer, battery, time/date, hisab aur cached contact calls chala sakta hu.';
+        }
+        completedSuccessfully = false;
+      }
       updateAssistantMessage((m) => ({
         ...m,
-        content:
-          localReply ||
-          'Offline mode: Internet band hai. Main offline alarm, timer, torch, volume, brightness, ringer, battery, time/date, hisab aur cached contact calls chala sakta hu.',
+        content: offlineMsg,
         isStreaming: false,
       }));
+      options.onReplyChunk?.(offlineMsg);
+      if (options.speakReply || profile.autoSpeak) {
+        void handleSpeakQuick(offlineMsg);
+      }
+      isGeneratingRef.current = false;
       setIsGenerating(false);
       abortControllerRef.current = null;
-      return;
+      return completedSuccessfully;
     }
 
     try {
@@ -6065,13 +6585,43 @@ export default function App() {
         ]);
       }
 
+      let effectiveProfile = profileRef.current;
+      if (effectiveProfile.moodAwareMode !== false) {
+        const lowerMsg = text.toLowerCase();
+        let nextMood: UserProfile['detectedMood'] =
+          effectiveProfile.detectedMood || 'normal';
+        if (
+          /\b(thak\s*gaya|tired|exhausted|neend|sleepy|bimar|headache|sar\s*dard)\b/i.test(
+            lowerMsg
+          )
+        ) {
+          nextMood = 'tired';
+        } else if (
+          /\b(stressed|tension|pareshan|gussa|frustrated|dimag\s*kharab|anxiety)\b/i.test(
+            lowerMsg
+          )
+        ) {
+          nextMood = 'stressed';
+        } else if (
+          /\b(focus|deep\s*work|padhai|study\s*mode|disturb\s*mat)\b/i.test(lowerMsg)
+        ) {
+          nextMood = 'focused';
+        } else if (/\b(fresh|ready|chill|normal\s*mode)\b/i.test(lowerMsg)) {
+          nextMood = 'normal';
+        }
+        if (nextMood !== effectiveProfile.detectedMood) {
+          effectiveProfile = { ...effectiveProfile, detectedMood: nextMood };
+          setProfile((prev) => ({ ...prev, detectedMood: nextMood }));
+        }
+      }
+
       const response = await apiFetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
           messages: payloadMessages,
-          profile,
+          profile: effectiveProfile,
           memories,
           tasks,
           notes,
@@ -6137,6 +6687,8 @@ export default function App() {
             };
 
             if (evt.type === 'chunk' && evt.text) {
+              finalAssistantText += evt.text;
+              options.onReplyChunk?.(finalAssistantText);
               updateAssistantMessage((m) => ({
                 ...m,
                 content: m.content + evt.text,
@@ -6283,17 +6835,35 @@ export default function App() {
       } else {
         const offlineFallback = executeOfflineLocalCommand(text);
         if (offlineFallback) {
+          finalAssistantText = `${offlineFallback}\n\n(Server offline tha, isliye local mode se turant chala diya.)`;
+          options.onReplyChunk?.(finalAssistantText);
           updateAssistantMessage((m) => ({
             ...m,
-            content: `${offlineFallback}\n\n(Server offline tha, isliye local mode se turant chala diya.)`,
+            content: finalAssistantText,
+            isError: false,
+            isStreaming: false,
+          }));
+        } else if (!options.skipOfflineQueue && text.trim()) {
+          enqueueOfflineAction(text);
+          window.dispatchEvent(new CustomEvent('jarvis_offline_queue_updated'));
+          finalAssistantText =
+            'Basement / Low-Network Mode: Command offline queue me save ho gaya hai — signal aate hi auto-sync hokar execute ho jayega.';
+          completedSuccessfully = false;
+          options.onReplyChunk?.(finalAssistantText);
+          updateAssistantMessage((m) => ({
+            ...m,
+            content: finalAssistantText,
             isError: false,
             isStreaming: false,
           }));
         } else {
+          completedSuccessfully = false;
           const errMsg =
             err instanceof Error
               ? err.message
               : 'Failed to reach assistant server.';
+          finalAssistantText = errMsg;
+          options.onReplyChunk?.(errMsg);
           recordJarvisIncident({ source: 'api', message: errMsg });
           updateAssistantMessage((m) => ({
             ...m,
@@ -6304,11 +6874,62 @@ export default function App() {
         }
       }
     } finally {
+      isGeneratingRef.current = false;
       setIsGenerating(false);
       abortControllerRef.current = null;
       updateAssistantMessage((m) => ({ ...m, isStreaming: false }));
+      if ((options.speakReply || profile.autoSpeak) && finalAssistantText.trim()) {
+        void handleSpeakQuick(finalAssistantText);
+      }
     }
+    return completedSuccessfully;
   };
+
+  const handleSendMessageRef = useRef(handleSendMessage);
+  handleSendMessageRef.current = handleSendMessage;
+
+  useEffect(() => {
+    const syncOfflineQueue = async () => {
+      if (offlineSyncBusyRef.current) return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const queued = loadOfflineQueue();
+      if (queued.length === 0) return;
+      offlineSyncBusyRef.current = true;
+      window.dispatchEvent(
+        new CustomEvent('jarvis_offline_syncing', { detail: { syncing: true } })
+      );
+      try {
+        for (const item of queued) {
+          if (typeof navigator !== 'undefined' && navigator.onLine === false) break;
+          const ok = await handleSendMessageRef.current(item.text, [], {
+            useWebSearch: false,
+            thinkingMode: 'fast',
+            speakReply: false,
+            skipOfflineQueue: true,
+          });
+          if (ok) {
+            removeOfflineAction(item.id);
+            window.dispatchEvent(new CustomEvent('jarvis_offline_queue_updated'));
+          } else {
+            break;
+          }
+          await new Promise((r) => window.setTimeout(r, 180));
+        }
+      } finally {
+        offlineSyncBusyRef.current = false;
+        window.dispatchEvent(
+          new CustomEvent('jarvis_offline_syncing', { detail: { syncing: false } })
+        );
+      }
+    };
+
+    const onOnline = () => {
+      void syncOfflineQueue();
+    };
+    window.addEventListener('online', onOnline);
+    void syncOfflineQueue();
+    return () => window.removeEventListener('online', onOnline);
+  }, []);
 
   const handleStopGenerating = () => {
     abortControllerRef.current?.abort();
@@ -6346,7 +6967,9 @@ export default function App() {
         ? `${profile.assistantName || 'Jarvis'} · Live Voice`
         : activeView === 'music'
           ? 'JARVIS Music Player'
-          : activeView === 'vision'
+          : activeView === 'videos'
+            ? 'JARVIS Video Theater'
+            : activeView === 'vision'
             ? 'Vision & Neural CV'
             : activeView === 'location'
               ? 'Live GPS Location'
@@ -6370,9 +6993,11 @@ export default function App() {
                                 ? 'Life, Vault & Study'
                                 : activeView === 'contractor'
                                   ? 'Interior Sites & Billing'
-                                  : activeView === 'permissions'
-                                    ? 'Security & Permissions'
-                                    : 'Memory & Persona';
+                                  : activeView === 'tools'
+                                    ? 'All-in-One Free Toolkit'
+                                    : activeView === 'permissions'
+                                      ? 'Security & Permissions'
+                                      : 'Memory & Persona';
 
   const googleWorkspaceSnapshot: GoogleWorkspaceSnapshot | undefined =
     !needsGoogleAuth
@@ -6417,6 +7042,8 @@ export default function App() {
           contextTitle={contextTitle}
           onNewChat={handleNewChat}
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
+          onDemandMode={Boolean(profile.onDemandMode)}
+          onToggleOnDemandMode={handleToggleOnDemandMode}
         />
 
         {screenShare.error && (
@@ -6430,6 +7057,50 @@ export default function App() {
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          </div>
+        )}
+
+        {siteArrivalBanner && (
+          <div className="px-4 sm:px-6 py-2 bg-sky-50 dark:bg-sky-950/60 border-b border-sky-200 dark:border-sky-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-sky-900 dark:text-sky-100 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <MapPin className="w-4 h-4 text-sky-500 shrink-0" />
+              <span className="truncate">
+                Arrived at <strong>{siteArrivalBanner.site.projectName}</strong> ({siteArrivalBanner.distanceMeters}m) · {siteArrivalBanner.openSnagsCount} open snags · Balance {formatInr(siteArrivalBanner.pendingBalance)}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveView('contractor');
+                  setContractorSubTab('sites');
+                  setSiteArrivalBanner(null);
+                }}
+                className="px-2.5 py-1 rounded-md bg-sky-600 hover:bg-sky-700 text-white font-medium"
+              >
+                Open Site
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void handleSpeakQuick(
+                    `${siteArrivalBanner.site.projectName} site briefing: ${siteArrivalBanner.site.progressPct}% complete, ${siteArrivalBanner.openSnagsCount} open snags, aur ${formatInr(siteArrivalBanner.pendingBalance)} client payment balance hai.`
+                  );
+                }}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-sky-400/50 text-sky-700 dark:text-sky-200 hover:bg-sky-500/15 font-medium"
+              >
+                <Volume2 className="w-3 h-3" />
+                <span>Briefing</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSiteArrivalBanner(null)}
+                aria-label="Dismiss arrival banner"
+                className="p-0.5 rounded hover:bg-sky-500/20"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -6583,11 +7254,43 @@ export default function App() {
                   : [track, ...prev]
               )
             }
-            onOpenVideo={() => setMusicVideoOpen(true)}
+            onOpenVideo={() => {
+              const q = currentMusicTrack
+                ? `${currentMusicTrack.title} ${currentMusicTrack.artist} official video`
+                : '';
+              if (q) {
+                setPendingVideoQuery(q);
+                setActiveView('videos');
+              } else {
+                setMusicVideoOpen(true);
+              }
+            }}
             onSingAiSong={() => {
               setActiveView('chat');
               void handleSingSong('A soulful Bollywood romantic melody');
             }}
+          />
+        )}
+
+        {activeView === 'videos' && (
+          <VideoView
+            favorites={favoriteVideos}
+            history={videoHistory}
+            initialQuery={pendingVideoQuery}
+            onClearInitialQuery={() => setPendingVideoQuery(null)}
+            onToggleFavorite={(video) =>
+              setFavoriteVideos((prev) =>
+                prev.some((f) => f.id === video.id)
+                  ? prev.filter((f) => f.id !== video.id)
+                  : [video, ...prev].slice(0, 100)
+              )
+            }
+            onAddHistory={(video) =>
+              setVideoHistory((prev) =>
+                [video, ...prev.filter((h) => h.id !== video.id)].slice(0, 50)
+              )
+            }
+            onClearHistory={() => setVideoHistory([])}
           />
         )}
 
@@ -6622,6 +7325,7 @@ export default function App() {
             }
             onOpenPermissions={() => setActiveView('permissions')}
             onRefreshBrowserPermissions={refreshBrowserHardwareStatus}
+            onSpeakText={(txt) => void handleSpeakQuick(txt)}
           />
         )}
 
@@ -6933,6 +7637,7 @@ export default function App() {
               void clearStoredNotifications().then(() => setDeviceNotifications([]));
             }}
             onUpdateWakeWord={handleUpdateWakeWord}
+            onUpdateProfile={setProfile}
             onCloudSignIn={() => void handleCloudSignIn()}
             onCloudSignOut={() => void handleCloudSignOut()}
             onCloudPush={() => void handleCloudPush()}
@@ -6940,6 +7645,12 @@ export default function App() {
             onSpeakText={(txt) => void handleSpeakQuick(txt)}
             onRequestLocation={() => {
               setActiveView('location');
+            }}
+            onPlayFocusMusic={() => {
+              setActiveView('music');
+              void searchAndPlayMusic('lofi chill instrumental study focus music', {
+                autoPlay: true,
+              });
             }}
           />
         )}
@@ -6949,6 +7660,11 @@ export default function App() {
             expenses={expenses}
             onAddExpense={handleAddExpense}
             onDeleteExpense={handleDeleteExpense}
+            recurringBills={recurringBills}
+            onAddRecurringBill={handleAddRecurringBill}
+            onMarkBillPaid={handleMarkPredictedBillPaid}
+            onDeleteRecurringBill={handleDeleteRecurringBill}
+            onSetBillReminder={handleSetBillReminder}
           />
         )}
 
@@ -6982,6 +7698,23 @@ export default function App() {
             onDismissUpiId={handleDismissUpiId}
             onAddExpense={handleAddExpense}
             onSpeak={(txt) => void handleSpeakQuick(txt)}
+            profile={profile}
+          />
+        )}
+
+        {activeView === 'tools' && (
+          <ToolsView
+            currentLocation={currentLocation}
+            onRefreshLocation={() => void refreshCurrentLocation()}
+            userName={profile.userName || profile.addressAs}
+            onSpeak={(txt) => void handleSpeakQuick(txt)}
+            onSendToChat={(prompt) => {
+              setActiveView('chat');
+              void handleSendMessage(prompt, [], {
+                useWebSearch: false,
+                thinkingMode: 'smart',
+              });
+            }}
           />
         )}
 
@@ -6989,6 +7722,7 @@ export default function App() {
           <ContractorView
             activeSubTab={contractorSubTab}
             onSubTabChange={setContractorSubTab}
+            currentLocation={currentLocation}
             sites={contractorSites}
             siteExpenses={siteExpenses}
             onAddSite={handleAddSite}
@@ -7106,13 +7840,51 @@ export default function App() {
                           : voiceHudState.isReconnecting ||
                               voiceHudState.status === 'connecting'
                             ? 'Reconnecting live voice...'
-                            : voiceHudState.status === 'error'
-                              ? 'Voice paused · Tap Activate'
-                              : 'Always Active · Standby'}
+                            : profile.wakeWordEnabled !== false && wakeWordListening
+                              ? `Say "${profile.wakeWordPhrase || 'Hey Jarvis'}" · Listening`
+                              : voiceHudState.status === 'error'
+                                ? 'Voice paused · Tap Activate'
+                                : 'Always Active · Standby'}
                 </span>
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0 overflow-x-auto">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (profile.wakeWordEnabled === false) {
+                      handleUpdateWakeWord(
+                        true,
+                        profile.wakeWordPhrase || 'Hey Jarvis'
+                      );
+                    } else {
+                      setGeminiWakeInitialCommand('');
+                      setGeminiWakeReplyText('');
+                      setGeminiWakeOpen(true);
+                    }
+                  }}
+                  title={
+                    wakeWordListening
+                      ? `"${profile.wakeWordPhrase || 'Hey Jarvis'}" sun raha hai — tap karke seedha bolein`
+                      : wakeWordError || 'Hey Jarvis voice assistant kholein'
+                  }
+                  className={`inline-flex items-center gap-1.5 px-2 py-1 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    wakeWordListening
+                      ? 'border-cyan-500/45 bg-cyan-500/12 text-cyan-700 dark:text-cyan-300 hover:bg-cyan-500/20'
+                      : profile.wakeWordEnabled !== false
+                        ? 'border-sky-500/35 bg-sky-500/10 text-sky-700 dark:text-sky-300 hover:bg-sky-500/20'
+                        : 'border-zinc-200 dark:border-sky-500/25 text-zinc-600 dark:text-sky-300 hover:bg-sky-500/10'
+                  }`}
+                >
+                  {wakeWordListening && (
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                  )}
+                  <Sparkles className="w-3 h-3" />
+                  <span>
+                    {profile.wakeWordEnabled === false ? 'Wake Off' : 'Hey Jarvis'}
+                  </span>
+                </button>
+
                 <button
                   type="button"
                   onClick={() => {
@@ -7341,6 +8113,50 @@ export default function App() {
           setActiveView('vision');
         }}
         onStopSharing={() => screenShare.stopScreenShare()}
+      />
+      <GeminiWakeOverlay
+        isOpen={geminiWakeOpen}
+        initialCommand={geminiWakeInitialCommand}
+        assistantName={profile.assistantName || 'Jarvis'}
+        wakePhrase={profile.wakeWordPhrase || 'Hey Jarvis'}
+        voiceLockActive={Boolean(
+          profile.voiceLockEnabled && profile.ownerVoicePrint?.audioBase64
+        )}
+        ownerVoicePrint={profile.ownerVoicePrint ?? null}
+        ownerFacePrint={profile.ownerFacePrint ?? null}
+        onAdaptivePitchSample={handleAdaptivePitchSample}
+        replyText={geminiWakeReplyText}
+        isGenerating={isGenerating}
+        isSpeaking={isJarvisSpeaking}
+        onClose={() => {
+          setGeminiWakeOpen(false);
+          setGeminiWakeInitialCommand('');
+        }}
+        onSubmitCommand={(cmd) => {
+          setGeminiWakeReplyText('');
+          void handleSendMessage(cmd, [], {
+            useWebSearch: false,
+            thinkingMode: 'fast',
+            speakReply: true,
+            onReplyChunk: (acc) => setGeminiWakeReplyText(acc),
+          });
+        }}
+        onEnrollOwnerVoice={(vp) => {
+          setProfile((prev) => ({
+            ...prev,
+            voiceLockEnabled: true,
+            ownerVoicePrint: vp,
+          }));
+        }}
+        onOpenLiveVoice={() => {
+          setGeminiWakeOpen(false);
+          setActiveView('voice');
+          setVoiceActivateTick((t) => t + 1);
+        }}
+        onOpenChat={() => {
+          setGeminiWakeOpen(false);
+          setActiveView('chat');
+        }}
       />
       <OfflineIndicator />
     </div>
