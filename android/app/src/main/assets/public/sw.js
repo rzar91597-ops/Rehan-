@@ -81,33 +81,48 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": "1872c500de691dce40960bb85481de07"
   }, {
     "url": "pwa-maskable-512x512.png",
-    "revision": "81e4e33920805e0bca1380abb234b443"
+    "revision": "a38018fc3d0418e5322c76e79d30018c"
   }, {
     "url": "pwa-512x512.png",
-    "revision": "13e5aadc8c1c533ea6d0acaec163c577"
+    "revision": "71d1a583a799cda19def8d8a49185411"
   }, {
     "url": "pwa-192x192.png",
-    "revision": "dea731075aa1d7524494bc3eb3789ed6"
+    "revision": "a2740affa0f74e6e1113a1667f6f38c4"
   }, {
     "url": "index.html",
-    "revision": "ab09451040c2cf39405e0b5fdb3617a3"
+    "revision": "42f6d2bc31e490825e502711cf19c9c8"
   }, {
     "url": "icon.svg",
     "revision": "dd991286359bb229483b1c855671b6bc"
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "0830ccec89c85670b1768c2adcaa80fd"
+    "revision": "242e245fa4410ecf360dc91e778de12e"
   }, {
-    "url": "assets/index-BlaLlHNp.js",
+    "url": "assets/index-m-CvZ-bS.js",
     "revision": null
   }, {
-    "url": "assets/index-BZtP7lua.css",
+    "url": "assets/index-D1WvRUOH.css",
     "revision": null
   }, {
     "url": "assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png",
     "revision": null
   }, {
     "url": "assets/aistudio/file_00000000360c9211a8480525559cfe49_cfa06b44.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/file_00000000360c9211a8480525559cfe49__1__decfccab.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261229-234835_d96a18ac.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261229-233925_16670121.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261229-232142_1624dfd9.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261229-230120_8d61fd3a.png",
     "revision": null
   }, {
     "url": "assets/aistudio/Screenshot_20261228-190129_dd44d9b5.png",
@@ -141,22 +156,22 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "apple-touch-icon.png",
-    "revision": "0830ccec89c85670b1768c2adcaa80fd"
+    "revision": "242e245fa4410ecf360dc91e778de12e"
   }, {
     "url": "icon.svg",
     "revision": "dd991286359bb229483b1c855671b6bc"
   }, {
     "url": "pwa-192x192.png",
-    "revision": "dea731075aa1d7524494bc3eb3789ed6"
+    "revision": "a2740affa0f74e6e1113a1667f6f38c4"
   }, {
     "url": "pwa-512x512.png",
-    "revision": "13e5aadc8c1c533ea6d0acaec163c577"
+    "revision": "71d1a583a799cda19def8d8a49185411"
   }, {
     "url": "pwa-maskable-512x512.png",
-    "revision": "81e4e33920805e0bca1380abb234b443"
+    "revision": "a38018fc3d0418e5322c76e79d30018c"
   }, {
     "url": "manifest.webmanifest",
-    "revision": "741b0392d4642baf67769c3eb07fd040"
+    "revision": "b14ca4a6652172b578821a15596bdc7f"
   }], {});
   workbox.cleanupOutdatedCaches();
   workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
