@@ -109,22 +109,9 @@ jobs:
       - name: Sync web assets with Capacitor Android
         run: npx cap sync android
 
-      - name: Build Android APK & Align
+      - name: Build Android Debug APK
         working-directory: android
-        run: |
-          ./gradlew assembleRelease --no-daemon --stacktrace
-          APK_PATH="app/build/outputs/apk/release/app-release-unsigned.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            APK_PATH="app/build/outputs/apk/release/app-release.apk"
-          fi
-          ALIGNED_PATH="app/build/outputs/apk/release/Jarvis-AI-aligned.apk"
-          
-          ZIPALIGN="$(find /usr -name zipalign 2>/dev/null | head -n 1 || true)"
-          if [ -n "$ZIPALIGN" ] && [ -f "$APK_PATH" ]; then
-            "$ZIPALIGN" -v -p 4 "$APK_PATH" "$ALIGNED_PATH" || cp "$APK_PATH" "$ALIGNED_PATH"
-          else
-            cp "$APK_PATH" "$ALIGNED_PATH"
-          fi
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Verify and stage APK output
         run: |
@@ -132,10 +119,6 @@ jobs:
           if [ ! -f "$APK_PATH" ]; then
             echo "Error: APK was not generated at $APK_PATH"
             exit 1
-          fi
-          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
-          if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --verbose "$APK_PATH"
           fi
           mkdir -p dist-apk
           cp "$APK_PATH" dist-apk/Jarvis-AI-debug.apk
@@ -152,16 +135,15 @@ jobs:
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Jarvis AI {0}', github.ref_name) || 'Jarvis AI Android APK (Latest)' }}
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || format('v1.0.{0}', github.run_number) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/') && format('Jarvis AI {0}', github.ref_name) || format('Jarvis AI Build #{0} (Latest)', github.run_number) }}
           body: |
             Automated Android Debug APK build for **JARVIS AI** (`com.jarvis.personalai`).
 
             ### Install on Android
-            1. **Important:** If an older **Jarvis AI** APK is already installed on your phone, **uninstall it first** (to avoid "package appears to be invalid" signature conflict).
-            2. Download `Jarvis-AI-debug.apk` below directly from **Releases** (not from an old cached download).
-            3. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted.
-            4. Launch **Jarvis AI** and allow Microphone, Camera, and Location permissions.
+            1. Download `Jarvis-AI-debug.apk` below directly from this latest release.
+            2. If you have an older version on your phone, uninstall it first.
+            3. Tap the downloaded APK to install.
           files: dist-apk/Jarvis-AI-debug.apk
           make_latest: true
           generate_release_notes: true
