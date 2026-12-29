@@ -1,7 +1,7 @@
 apply plugin: 'com.android.application'
 
 android {
-    namespace "com.jarvis.personalai"
+    namespace "com.jarvis.aijarvis"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
         applicationId "com.jarvis.personalai"
@@ -27,6 +27,7 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
+            signingConfig signingConfigs.debug
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
