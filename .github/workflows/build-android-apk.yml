@@ -120,6 +120,10 @@ jobs:
             echo "Error: APK was not generated at $APK_PATH"
             exit 1
           fi
+          APKSIGNER="$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)"
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --verbose "$APK_PATH"
+          fi
           mkdir -p dist-apk
           cp "$APK_PATH" dist-apk/Jarvis-AI-debug.apk
           ls -lh dist-apk/Jarvis-AI-debug.apk
@@ -141,9 +145,9 @@ jobs:
             Automated Android Debug APK build for **JARVIS AI** (`com.jarvis.personalai`).
 
             ### Install on Android
-            1. Download `Jarvis-AI-debug.apk` below.
-            2. Open the downloaded file on your Android phone.
-            3. Allow **Install unknown apps** if prompted.
+            1. **Important:** If an older **Jarvis AI** APK is already installed on your phone, **uninstall it first** (to avoid "package appears to be invalid" signature conflict).
+            2. Download `Jarvis-AI-debug.apk` below directly from **Releases** (not from an old cached download).
+            3. Open the downloaded file on your Android phone and allow **Install unknown apps** if prompted.
             4. Launch **Jarvis AI** and allow Microphone, Camera, and Location permissions.
           files: dist-apk/Jarvis-AI-debug.apk
           make_latest: true
