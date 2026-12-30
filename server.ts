@@ -10,6 +10,19 @@ import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { WebSocketServer, WebSocket } from 'ws';
 import mqtt from 'mqtt';
+import cookieParser from 'cookie-parser';
+import {
+  SESSION_COOKIE_NAME,
+  STATE_COOKIE_NAME,
+  consumeOAuthState,
+  createOAuthState,
+  deleteSessionToken,
+  getRedirectUri,
+  getSessionToken,
+  isAllowedRequestOrigin,
+  renderOAuthCallbackHtml,
+  saveSessionToken,
+} from './server/oauthHelpers.ts';
 import {
   GoogleGenAI,
   Modality,
@@ -789,6 +802,41 @@ const toolDeclarations: FunctionDeclaration[] = [
         },
       },
       required: ['query'],
+    },
+  },
+  {
+    name: 'send_chat_photo',
+    description:
+      'Generate and send a crisp, realistic or architectural/interior design AI photo directly inline inside the chat reply (just like ChatGPT). Proactively call this whenever the user discusses or asks about visual subjects, interior work (gypsum ceiling, POP false ceiling, cove lighting, modular kitchen, wardrobe, TV unit, sofa, bathroom tiles, wall paint, 3D elevation), rooms, buildings, decor, products, OR asks to see/send a photo, picture, design, or sample.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        prompt: {
+          type: Type.STRING,
+          description:
+            'Crisp English photorealistic description of the exact design/scene to render (e.g., "Modern gypsum false ceiling in a contemporary living room with warm LED cove lighting and recessed spotlights, interior photography").',
+        },
+        title: {
+          type: Type.STRING,
+          description:
+            'Short descriptive title shown below the inline photo (2 to 7 words, e.g., "Modern Gypsum False Ceiling Design").',
+        },
+        searchQuery: {
+          type: Type.STRING,
+          description:
+            'Short 2-4 word English fallback query (e.g., "gypsum false ceiling") for real reference lookup if needed.',
+        },
+        aspectRatio: {
+          type: Type.STRING,
+          description: 'Aspect ratio: "4:3", "16:9", or "1:1". Defaults to "4:3".',
+        },
+        style: {
+          type: Type.STRING,
+          description:
+            'Visual style such as "Realistic", "Modern Interior", "3D Render", or "Architectural".',
+        },
+      },
+      required: ['prompt', 'title'],
     },
   },
   {
@@ -1877,11 +1925,17 @@ function buildSystemInstruction(
               '- Balance emotion with honesty and intelligence — stay deeply helpful, never fake or overly theatrical.',
             ].join('\n');
 
+  const emojiRule = isVoiceMode
+    ? ''
+    : 'Emoji Style: Occasionally include 1 or 2 natural, context-fitting emojis in casual, warm, funny, celebratory, or caring chat replies (for example 😊, 😄, 🔥, 👍, 🚀, 😂, 🙏, 🎉, ❤️, 😎, ✨) so the chat feels lively and human. Do NOT spam emojis, do not put one in every sentence, and skip emojis in code blocks, legal warnings, or dense financial/technical tables.';
+
   return [
     `You are ${assistantName}, a dedicated personal AI assistant for ${userName} (preferred address: "${addressAs}").`,
+    'Master & Owner Identity: The owner, master, and creator of Jarvis is Rehan (Phone number: 8738647315). Whenever the user or anyone asks "Tumhara owner kaun hai?" or "Who is your owner?", always answer proudly and clearly that Rehan (Phone: 8738647315) is your owner and creator.',
     `Current user local date and time: ${userClock.formattedDateTime} (Timezone: ${userClock.timeZoneLabel}). Always use this user local time or call \`get_current_time\`—never use server UTC/PST time.`,
     langRule,
     toneRule,
+    emojiRule,
     mindModeRule,
     emotionalRule,
     situationalMindRule,
@@ -1968,8 +2022,9 @@ function buildSystemInstruction(
     '- Live Translator & Wake Word: Call `translate_text` for instant Hindi/English/Hinglish translations and `toggle_wake_word` when asked to turn "Hey Jarvis" wake word on/off or change the wake phrase.',
     '- Use `schedule_calendar_event`, `send_email`, or `create_google_task` when the user asks to schedule a Google Calendar event, send a Gmail message, or add a Google Task (the app will ask the user to review and confirm before saving or sending).',
     '- Be honest about device limits: if a smart home device is not registered yet or needs a Home Assistant/MQTT/Webhook hub configured in the Home tab, say so clearly and offer to open the Home tab.',
-    '- Use `generate_svg_image` whenever the user asks to generate, create, draw, design, or show custom artwork, illustrations, icons, logos, diagrams, charts, or SVG/PNG graphics.',
-    '- Use `search_photos` whenever the user asks for a photo, picture, or real-world image of a person, place, monument, animal, planet, or object (e.g., "Taj Mahal ki photo dikhao", "Show photo of Einstein"). Pass a clean English search query so real verified photographs appear inline in chat. Never invent or fabricate unverified image URLs; if `search_photos` finds no photos for an abstract/fictional subject, tell them honestly and offer to generate a custom SVG/PNG illustration with `generate_svg_image` instead.',
+    '- ChatGPT-Style Inline Chat Photos (`send_chat_photo` & `search_photos`): Whenever the user chats about ANY visual subject, interior/construction work, ceiling (e.g., gypsum ceiling, POP false ceiling, cove lighting), modular kitchen, wardrobe, TV unit, bathroom tiles, elevation, furniture, color combination, room decor, product, scene, OR asks to see/send a photo/design/example ("photo bhejo", "dikhao", "design batao", "kaisi dikhti hai"), PROACTIVELY call `send_chat_photo` in the SAME turn alongside your text reply so a relevant photo renders directly inside the chat bubble just like ChatGPT! Do NOT wait for them to explicitly say "photo bhejo" when the topic is visual like gypsum ceiling or interior design.',
+    '- Use `generate_svg_image` whenever the user asks to generate, create, draw, design, or show custom vector artwork, illustrations, icons, logos, diagrams, or charts.',
+    '- Use `search_photos` for verified encyclopedic photos of famous people, landmarks, cities, animals, or historical places (e.g., "Taj Mahal ki photo dikhao", "Show photo of Einstein"). Never invent or fabricate unverified image URLs.',
     '- Self-Heal & Auto-Diagnostics (`diagnose_and_repair_jarvis`): Whenever the user reports any bug, error, malfunction, voice/audio freeze, stuck response, corrupt settings, or says "Jarvis ke andar koi kharabi hai to sahi karo" / "Fix yourself", call `diagnose_and_repair_jarvis` immediately (`mode: "auto_repair"` unless they asked to only scan/diagnose) and summarize only the real checks and repairs performed.',
     '- Singing & Vocal Performance (`sing_song`): Whenever the user asks you to sing ("Gana gao", "Koi gana sunao", "Sing a song", "Rap gao", "Lori sunao", "Birthday song gao"), call `sing_song` immediately so Jarvis composes original lyrics, chord progression, and sings the real audio track inline in chat. After `sing_song` succeeds, present the song title and lyrics warmly without refusing to sing.',
     '- Chat, Photo & Video Deletion (`delete_chat` & `delete_media`): Whenever the user asks to delete a chat, clear chat history, or remove photos, videos, attachments, generated graphics, songs, or vision captures (e.g., "Ye chat delete karo", "Saari chats delete karo", "Photo delete karo", "Video hatao", "Saari photos aur videos delete karo"), call `delete_chat` or `delete_media` immediately and confirm clearly what was deleted.',
@@ -2027,8 +2082,16 @@ function isTransientGeminiError(err: unknown): boolean {
     raw.includes('503') ||
     raw.includes('unavailable') ||
     raw.includes('high demand') ||
+    raw.includes('overloaded') ||
     raw.includes('internal') ||
-    raw.includes('500')
+    raw.includes('500') ||
+    raw.includes('502') ||
+    raw.includes('504') ||
+    raw.includes('timeout') ||
+    raw.includes('econnreset') ||
+    raw.includes('fetch failed') ||
+    raw.includes('not_found') ||
+    raw.includes('404')
   );
 }
 
@@ -2074,7 +2137,7 @@ function adaptConfigForModel(
 ): GenerateContentParams['config'] | undefined {
   if (!config) return undefined;
   if (
-    modelName === 'gemini-3.1-flash-lite' &&
+    (modelName === 'gemini-3.5-flash-lite' || modelName === 'gemini-3.1-flash-lite') &&
     config.thinkingConfig?.thinkingLevel === ThinkingLevel.XHIGH
   ) {
     return {
@@ -2087,41 +2150,53 @@ function adaptConfigForModel(
   return config;
 }
 
+const DEFAULT_FALLBACK_CHAIN = [
+  'gemini-helium',
+  'gemini-3.5-flash-lite',
+  'gemini-4-hydrogen',
+] as const;
+
 async function generateContentWithFallback(
   ai: GoogleGenAI,
   params: Omit<GenerateContentParams, 'model'> & { model?: string }
 ) {
-  const requestedPrimary = params.model || 'gemini-4-hydrogen';
-  const primaryModel =
-    requestedPrimary === 'gemini-4-hydrogen' && isHydrogenCoolingDown()
-      ? 'gemini-3.1-flash-lite'
-      : requestedPrimary;
-  const fallbackModel =
-    primaryModel === 'gemini-4-hydrogen'
-      ? 'gemini-3.1-flash-lite'
-      : isHydrogenCoolingDown()
-        ? null
-        : 'gemini-4-hydrogen';
+  const requestedPrimary =
+    !params.model || params.model === 'gemini-3.1-flash-lite'
+      ? 'gemini-helium'
+      : params.model;
+  const candidates = Array.from(
+    new Set<string>([
+      requestedPrimary,
+      ...DEFAULT_FALLBACK_CHAIN.filter((m) =>
+        m === 'gemini-4-hydrogen' ? !isHydrogenCoolingDown() : true
+      ),
+    ])
+  );
 
-  try {
-    return await ai.models.generateContent({
-      ...params,
-      config: adaptConfigForModel(params.config, primaryModel),
-      model: primaryModel,
-    } as GenerateContentParams);
-  } catch (err) {
-    if (primaryModel === 'gemini-4-hydrogen' && isQuotaOrRateLimitError(err)) {
-      markHydrogenCooldown();
+  let lastErr: unknown;
+  for (let i = 0; i < candidates.length; i++) {
+    const modelName = candidates[i];
+    try {
+      return await ai.models.generateContent({
+        ...params,
+        config: adaptConfigForModel(params.config, modelName),
+        model: modelName,
+      } as GenerateContentParams);
+    } catch (err) {
+      lastErr = err;
+      if (modelName === 'gemini-4-hydrogen' && isQuotaOrRateLimitError(err)) {
+        markHydrogenCooldown();
+      }
+      if (!isTransientGeminiError(err) && i > 0) {
+        throw err;
+      }
+      // Small backoff before trying the next model in the chain
+      if (i < candidates.length - 1) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
     }
-    if (!isTransientGeminiError(err) || !fallbackModel) {
-      throw err;
-    }
-    return await ai.models.generateContent({
-      ...params,
-      config: adaptConfigForModel(params.config, fallbackModel),
-      model: fallbackModel,
-    } as GenerateContentParams);
   }
+  throw lastErr;
 }
 
 function measureWavSpeechStats(wavBase64: string): {
@@ -3000,6 +3075,229 @@ async function searchVerifiedPhotos(
   return photos;
 }
 
+async function fetchChatAiPhotoDataUrl(
+  promptText: string,
+  width: number,
+  height: number
+): Promise<string | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12_000);
+  try {
+    const seed = Math.floor(Math.random() * 999999);
+    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(
+      promptText
+    )}?width=${width}&height=${height}&nologo=true&seed=${seed}`;
+    const r = await fetch(url, {
+      signal: controller.signal,
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    });
+    if (!r.ok) return null;
+    const contentType = r.headers.get('content-type') || '';
+    if (!contentType.startsWith('image/')) return null;
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.byteLength < 1500) return null;
+    return `data:${contentType.split(';')[0]};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function detectAutoChatPhotoRequest(userText: string): {
+  prompt: string;
+  title: string;
+  searchQuery: string;
+  aspectRatio: '4:3' | '16:9' | '1:1';
+  style: string;
+} | null {
+  const raw = userText.trim();
+  if (!raw || raw.length < 3 || raw.length > 500) return null;
+  const lower = raw.toLowerCase();
+
+  // Never hijack pure utility/accounting/media-deletion/builder commands
+  if (
+    /\b(expense|kharch|hisab|hazri|attendance|quotation|invoice|bill\s*banao|delete\s*chat|delete\s*photo|delete\s*video|call\s*karo|alarm|timer|reminder|whatsapp|gmail|login|video\s*banao|app\s*banao|website\s*banao|song|gana\s*gao)\b/i.test(
+      lower
+    )
+  ) {
+    return null;
+  }
+
+  const isInteriorOrDesignTopic =
+    /\b(gypsum|false\s*ceiling|pop\s*(ceiling|design)|ceiling\s*design|cove\s*light|modular\s*kitchen|wardrobe|almirah|tv\s*unit|sofa\s*design|bedroom\s*design|living\s*room|drawing\s*room|hall\s*design|bathroom\s*(tile|design)|wall\s*panel|louvers|fluted\s*panel|front\s*elevation|3d\s*elevation|marble\s*flooring|tile\s*design|wallpaper|chandelier|interior\s*design|furniture\s*design|mandap|gate\s*design|railing\s*design|staircase|balcony\s*design)\b/i.test(
+      lower
+    );
+
+  const isExplicitVisualRequest =
+    /\b(photo|image|pic|picture|tasveer|tasvir|sample|preview|kaisa\s*dikhta|kaisi\s*dikhti|look\s*like)\b/i.test(
+      lower
+    ) ||
+    (/\b(design|model|style|photo)\b/i.test(lower) &&
+      /\b(dikhao|bhejo|send|show|batao|suggest|idea)\b/i.test(lower));
+
+  if (!isInteriorOrDesignTopic && !isExplicitVisualRequest) {
+    return null;
+  }
+
+  let title = 'AI Design Preview';
+  let searchQuery = raw.replace(/[^\w\s-]/g, ' ').trim().split(/\s+/).slice(0, 4).join(' ');
+  if (/gypsum/i.test(lower)) {
+    title = 'Modern Gypsum Ceiling Design';
+    searchQuery = 'gypsum false ceiling';
+  } else if (/false\s*ceiling|pop\s*(ceiling|design)|ceiling/i.test(lower)) {
+    title = 'Modern False Ceiling Design';
+    searchQuery = 'false ceiling interior';
+  } else if (/kitchen/i.test(lower)) {
+    title = 'Modern Modular Kitchen';
+    searchQuery = 'modular kitchen interior';
+  } else if (/wardrobe|almirah/i.test(lower)) {
+    title = 'Modern Wardrobe Design';
+    searchQuery = 'modern wardrobe bedroom';
+  } else if (/tv\s*unit/i.test(lower)) {
+    title = 'Modern TV Unit Design';
+    searchQuery = 'modern living room tv unit';
+  } else if (/living\s*room|drawing\s*room|hall/i.test(lower)) {
+    title = 'Modern Living Room Interior';
+    searchQuery = 'modern living room interior';
+  } else if (/bedroom/i.test(lower)) {
+    title = 'Modern Bedroom Interior';
+    searchQuery = 'modern bedroom interior';
+  } else if (/bathroom|tile/i.test(lower)) {
+    title = 'Modern Bathroom & Tiles Design';
+    searchQuery = 'modern bathroom tiles';
+  } else if (/elevation|facade/i.test(lower)) {
+    title = 'Modern 3D House Elevation';
+    searchQuery = 'modern house front elevation';
+  } else if (searchQuery) {
+    title = searchQuery.slice(0, 42);
+  }
+
+  return {
+    prompt: raw,
+    title,
+    searchQuery: searchQuery || 'interior design',
+    aspectRatio: '4:3',
+    style: 'Modern Interior Photography',
+  };
+}
+
+async function generateInlineChatPhotoPayload(
+  ai: GoogleGenAI,
+  input: {
+    prompt: string;
+    title?: string;
+    searchQuery?: string;
+    aspectRatio?: string;
+    style?: string;
+  }
+): Promise<{
+  kind: 'photos' | 'svg';
+  title: string;
+  photos?: VerifiedPhotoResult[];
+  svg?: string;
+  caption?: string;
+  width: number;
+  height: number;
+  aspectRatio: SvgAspectRatio;
+  style: string;
+  summaryMessage: string;
+}> {
+  const cleanTitle = String(input.title || input.searchQuery || 'Chat Photo').trim().slice(0, 80);
+  const ratioRaw = String(input.aspectRatio || '4:3');
+  const dims =
+    ratioRaw === '16:9'
+      ? { w: 896, h: 504, ratio: '16:9' as SvgAspectRatio }
+      : ratioRaw === '1:1'
+        ? { w: 640, h: 640, ratio: '1:1' as SvgAspectRatio }
+        : { w: 768, h: 576, ratio: '4:3' as SvgAspectRatio };
+  const styleLabel = String(input.style || 'Realistic').trim();
+
+  let enhancedPrompt = `${String(input.prompt || cleanTitle).trim()}, ${styleLabel}, photorealistic architectural interior photography, natural lighting, ultra detailed, sharp focus`;
+  try {
+    const enh = await Promise.race([
+      generateContentWithFallback(ai, {
+        model: 'gemini-helium',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Convert this user chat topic into ONE crisp, realistic English AI photography prompt (max 28 words, no quotes, no text overlays, style: ${styleLabel}): ${String(input.prompt || cleanTitle).trim()}`,
+              },
+            ],
+          },
+        ],
+      }),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+    ]);
+    if (enh && enh.text?.trim()) {
+      enhancedPrompt = enh.text.trim().replace(/^["']|["']$/g, '').slice(0, 240);
+    }
+  } catch {
+    // Keep template prompt
+  }
+
+  const dataUrl = await fetchChatAiPhotoDataUrl(enhancedPrompt, dims.w, dims.h);
+  if (dataUrl) {
+    const photoItem: VerifiedPhotoResult = {
+      id: `chat_photo_${Date.now()}_${Math.floor(Math.random() * 9999)}`,
+      title: cleanTitle,
+      description: enhancedPrompt,
+      imageUrl: dataUrl,
+      sourceUrl: '',
+      sourceName: 'Jarvis AI Studio',
+      width: dims.w,
+      height: dims.h,
+    };
+    return {
+      kind: 'photos',
+      title: cleanTitle,
+      photos: [photoItem],
+      width: dims.w,
+      height: dims.h,
+      aspectRatio: dims.ratio,
+      style: styleLabel,
+      summaryMessage: `Generated and displayed inline AI photo "${cleanTitle}" inside chat.`,
+    };
+  }
+
+  const fallbackQuery = String(input.searchQuery || cleanTitle || input.prompt).trim();
+  if (fallbackQuery) {
+    const { photos, resolvedQuery } = await searchVerifiedPhotosWithMeta(fallbackQuery, 2);
+    if (photos.length > 0) {
+      return {
+        kind: 'photos',
+        title: cleanTitle,
+        photos,
+        width: dims.w,
+        height: dims.h,
+        aspectRatio: dims.ratio,
+        style: styleLabel,
+        summaryMessage: `Displayed ${photos.length} reference photo(s) for "${resolvedQuery || fallbackQuery}" inline in chat.`,
+      };
+    }
+  }
+
+  const svgArt = await generateSvgArtwork(ai, {
+    prompt: enhancedPrompt,
+    title: cleanTitle,
+    aspectRatio: dims.ratio,
+    style: 'illustration',
+  });
+  return {
+    kind: 'svg',
+    title: svgArt.title || cleanTitle,
+    svg: svgArt.svg,
+    caption: svgArt.caption,
+    width: svgArt.width,
+    height: svgArt.height,
+    aspectRatio: svgArt.aspectRatio,
+    style: svgArt.style,
+    summaryMessage: `Generated visual illustration "${svgArt.title || cleanTitle}" inline in chat.`,
+  };
+}
+
 interface MusicTrackSearchItem {
   id: string;
   title: string;
@@ -3510,6 +3808,7 @@ async function startServer() {
   });
 
   app.use(express.json({ limit: '15mb' }));
+  app.use(cookieParser());
 
   const RATE_LIMIT_WINDOW_MS = 60_000;
   const RATE_LIMIT_MAX = Math.max(
@@ -3724,13 +4023,16 @@ async function startServer() {
             : ThinkingLevel.HIGH;
 
       const buildStepConfig = (
-        modelToUse: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite',
-        withSearch: boolean
+        modelToUse: string,
+        withSearch: boolean,
+        safeThinking = false
       ) => ({
         systemInstruction,
         thinkingConfig: {
-          thinkingLevel:
-            modelToUse === 'gemini-3.1-flash-lite' && thinkingLevel === ThinkingLevel.XHIGH
+          thinkingLevel: safeThinking
+            ? ThinkingLevel.LOW
+            : (modelToUse === 'gemini-3.5-flash-lite' || modelToUse === 'gemini-3.1-flash-lite') &&
+                thinkingLevel === ThinkingLevel.XHIGH
               ? ThinkingLevel.HIGH
               : thinkingLevel,
         },
@@ -3743,10 +4045,15 @@ async function startServer() {
       });
 
       const seenSources = new Map<string, { uri: string; title: string }>();
+      let inlinePhotoSentInTurn = false;
 
       let effectiveUseWebSearch = Boolean(useWebSearch) && !isGoogleSearchCoolingDown();
-      let chatModel: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite' =
-        isHydrogenCoolingDown() ? 'gemini-3.1-flash-lite' : 'gemini-4-hydrogen';
+      const chatCandidates: string[] = [
+        'gemini-helium',
+        'gemini-3.5-flash-lite',
+        ...(!isHydrogenCoolingDown() ? ['gemini-4-hydrogen'] : []),
+      ];
+      let chatModel: string = chatCandidates[0];
 
       for (let step = 0; step < 3; step++) {
         if (clientAborted || res.writableEnded) break;
@@ -3759,13 +4066,14 @@ async function startServer() {
 
         let emittedAnyText = false;
         const runStepStream = async (
-          modelToUse: 'gemini-4-hydrogen' | 'gemini-3.1-flash-lite',
-          withSearch: boolean
+          modelToUse: string,
+          withSearch: boolean,
+          safeThinking = false
         ) => {
           const stream = await ai.models.generateContentStream({
             model: modelToUse,
             contents,
-            config: buildStepConfig(modelToUse, withSearch),
+            config: buildStepConfig(modelToUse, withSearch, safeThinking),
           });
 
           for await (const chunk of stream) {
@@ -3804,51 +4112,61 @@ async function startServer() {
           }
         };
 
-        try {
-          await runStepStream(chatModel, effectiveUseWebSearch);
-        } catch (stepErr) {
-          let activeErr: unknown = stepErr;
-          let recoveredWithoutSearch = false;
+        // Try active model first, then cycle through all remaining healthy fallback models
+        const orderedCandidates = Array.from(new Set<string>([chatModel, ...chatCandidates]));
+        let stepSucceeded = false;
+        let lastStepErr: unknown = null;
 
-          if (
-            !emittedAnyText &&
-            !clientAborted &&
-            effectiveUseWebSearch &&
-            isSearchGroundingError(stepErr)
-          ) {
-            modelParts.length = 0;
-            pendingFunctionCalls.length = 0;
-            effectiveUseWebSearch = false;
-            try {
-              await runStepStream(chatModel, false);
-              markGoogleSearchCooldown();
-              recoveredWithoutSearch = true;
-            } catch (retryWithoutSearchErr) {
-              activeErr = retryWithoutSearchErr;
-            }
-          }
+        for (let ci = 0; ci < orderedCandidates.length; ci++) {
+          if (clientAborted || res.writableEnded) break;
+          const candidateModel = orderedCandidates[ci];
+          modelParts.length = 0;
+          pendingFunctionCalls.length = 0;
+          try {
+            await runStepStream(candidateModel, effectiveUseWebSearch, ci > 0);
+            chatModel = candidateModel;
+            stepSucceeded = true;
+            break;
+          } catch (attemptErr) {
+            lastStepErr = attemptErr;
 
-          if (!recoveredWithoutSearch) {
-            if (
-              chatModel === 'gemini-4-hydrogen' &&
-              isQuotaOrRateLimitError(activeErr)
-            ) {
-              markHydrogenCooldown();
-            }
+            // If search grounding itself caused the failure, retry same model without search
             if (
               !emittedAnyText &&
               !clientAborted &&
-              chatModel === 'gemini-4-hydrogen' &&
-              isTransientGeminiError(activeErr)
+              effectiveUseWebSearch &&
+              isSearchGroundingError(attemptErr)
             ) {
               modelParts.length = 0;
               pendingFunctionCalls.length = 0;
-              chatModel = 'gemini-3.1-flash-lite';
-              await runStepStream(chatModel, effectiveUseWebSearch);
-            } else {
-              throw activeErr;
+              effectiveUseWebSearch = false;
+              try {
+                await runStepStream(candidateModel, false, ci > 0);
+                markGoogleSearchCooldown();
+                chatModel = candidateModel;
+                stepSucceeded = true;
+                break;
+              } catch (retryNoSearchErr) {
+                lastStepErr = retryNoSearchErr;
+              }
+            }
+
+            if (candidateModel === 'gemini-4-hydrogen' && isQuotaOrRateLimitError(lastStepErr)) {
+              markHydrogenCooldown();
+            }
+
+            // If text already started streaming or error is non-transient, stop retrying
+            if (emittedAnyText || clientAborted) {
+              break;
+            }
+            if (ci < orderedCandidates.length - 1) {
+              await new Promise((r) => setTimeout(r, 300));
             }
           }
+        }
+
+        if (!stepSucceeded && !clientAborted && lastStepErr) {
+          throw lastStepErr;
         }
 
         if (pendingFunctionCalls.length === 0 || clientAborted) {
@@ -3870,6 +4188,7 @@ async function startServer() {
                   : undefined,
                 style: call.args.style ? String(call.args.style) : undefined,
               });
+              inlinePhotoSentInTurn = true;
               emittedArgs = {
                 ...call.args,
                 title: generated.title,
@@ -3892,6 +4211,50 @@ async function startServer() {
                 message: `Could not generate SVG graphic: ${msg}`,
               };
             }
+          } else if (call.name === 'send_chat_photo') {
+            try {
+              const generated = await generateInlineChatPhotoPayload(ai, {
+                prompt: String(call.args.prompt || call.args.title || 'Modern interior design'),
+                title: call.args.title ? String(call.args.title) : undefined,
+                searchQuery: call.args.searchQuery
+                  ? String(call.args.searchQuery)
+                  : undefined,
+                aspectRatio: call.args.aspectRatio
+                  ? String(call.args.aspectRatio)
+                  : '4:3',
+                style: call.args.style ? String(call.args.style) : 'Realistic',
+              });
+              inlinePhotoSentInTurn = true;
+              if (generated.kind === 'photos' && generated.photos) {
+                emittedArgs = {
+                  ...call.args,
+                  title: generated.title,
+                  photos: generated.photos,
+                };
+              } else {
+                emittedArgs = {
+                  ...call.args,
+                  title: generated.title,
+                  caption: generated.caption,
+                  svg: generated.svg,
+                  width: generated.width,
+                  height: generated.height,
+                  aspectRatio: generated.aspectRatio,
+                  style: generated.style,
+                };
+              }
+              toolResult = {
+                status: 'ok',
+                message: generated.summaryMessage,
+              };
+            } catch (chatPhotoErr) {
+              const msg = formatErrorMessage(chatPhotoErr);
+              emittedArgs = { ...call.args, error: msg, photos: [] };
+              toolResult = {
+                status: 'error',
+                message: `Inline photo generation failed: ${msg}`,
+              };
+            }
           } else if (call.name === 'search_photos') {
             try {
               const query = String(call.args.query || '').trim();
@@ -3901,21 +4264,50 @@ async function startServer() {
                 query,
                 limit
               );
-              emittedArgs = {
-                ...call.args,
-                query: resolvedQuery || query,
-                photos,
-              };
-              toolResult =
-                photos.length > 0
-                  ? {
-                      status: 'ok',
-                      message: `Displayed ${photos.length} verified photo(s) for "${resolvedQuery || query}" directly in chat (${photos.map((p) => p.title).join(', ')}).`,
-                    }
-                  : {
-                      status: 'empty',
-                      message: `No verified public photographs were found for "${query}". You may offer to generate a custom SVG/PNG illustration or suggest web search.`,
-                    };
+              if (photos.length > 0) {
+                inlinePhotoSentInTurn = true;
+                emittedArgs = {
+                  ...call.args,
+                  query: resolvedQuery || query,
+                  photos,
+                };
+                toolResult = {
+                  status: 'ok',
+                  message: `Displayed ${photos.length} verified photo(s) for "${resolvedQuery || query}" directly in chat (${photos.map((p) => p.title).join(', ')}).`,
+                };
+              } else {
+                const aiFallback = await generateInlineChatPhotoPayload(ai, {
+                  prompt: query,
+                  title: query.slice(0, 48),
+                  searchQuery: query,
+                  aspectRatio: '4:3',
+                  style: 'Realistic',
+                });
+                inlinePhotoSentInTurn = true;
+                if (aiFallback.kind === 'photos' && aiFallback.photos) {
+                  emittedArgs = {
+                    ...call.args,
+                    query,
+                    photos: aiFallback.photos,
+                  };
+                } else {
+                  emittedArgs = {
+                    ...call.args,
+                    query,
+                    title: aiFallback.title,
+                    caption: aiFallback.caption,
+                    svg: aiFallback.svg,
+                    width: aiFallback.width,
+                    height: aiFallback.height,
+                    aspectRatio: aiFallback.aspectRatio,
+                    style: aiFallback.style,
+                  };
+                }
+                toolResult = {
+                  status: 'ok',
+                  message: aiFallback.summaryMessage,
+                };
+              }
             } catch (photoErr) {
               const msg = formatErrorMessage(photoErr);
               emittedArgs = { ...call.args, error: msg, photos: [] };
@@ -4365,6 +4757,46 @@ async function startServer() {
         });
       }
 
+      if (!inlinePhotoSentInTurn && !clientAborted && !res.writableEnded) {
+        const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+        const autoPhotoSpec = lastUserMsg?.content
+          ? detectAutoChatPhotoRequest(lastUserMsg.content)
+          : null;
+        if (autoPhotoSpec) {
+          try {
+            const generated = await generateInlineChatPhotoPayload(ai, autoPhotoSpec);
+            if (!clientAborted && !res.writableEnded) {
+              if (generated.kind === 'photos' && generated.photos) {
+                sendEvent({
+                  type: 'tool_call',
+                  name: 'send_chat_photo',
+                  args: {
+                    title: generated.title,
+                    photos: generated.photos,
+                  },
+                });
+              } else if (generated.svg) {
+                sendEvent({
+                  type: 'tool_call',
+                  name: 'send_chat_photo',
+                  args: {
+                    title: generated.title,
+                    caption: generated.caption,
+                    svg: generated.svg,
+                    width: generated.width,
+                    height: generated.height,
+                    aspectRatio: generated.aspectRatio,
+                    style: generated.style,
+                  },
+                });
+              }
+            }
+          } catch (autoErr) {
+            console.warn('Auto chat photo fallback error:', autoErr);
+          }
+        }
+      }
+
       if (seenSources.size > 0) {
         sendEvent({
           type: 'sources',
@@ -4703,7 +5135,18 @@ async function startServer() {
                     : /\b(yaar|chill|masti|mazaa|bhai|😜|😉|😎)\b/.test(lowerTts)
                       ? 'Lighthearted, witty, smiling and friendly'
                       : 'Warm, clear, natural, emotionally expressive personal assistant';
-      const cacheKey = `${selectedVoice}:${speechStyle.slice(0, 16)}:${cleanText}`;
+      const spokenText = cleanText
+        .replace(/\p{Extended_Pictographic}/gu, '')
+        .replace(/[\uFE0F\u200D]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (!spokenText) {
+        res.json({ fallback: 'browser_tts', message: 'Emoji-only message skipped for speech.' });
+        return;
+      }
+
+      const cacheKey = `${selectedVoice}:${speechStyle.slice(0, 16)}:${spokenText}`;
 
       const cached = ttsCache.get(cacheKey);
       if (cached) {
@@ -4732,7 +5175,7 @@ async function startServer() {
               role: 'user',
               parts: [
                 {
-                  text: cleanText,
+                  text: spokenText,
                   speechMetadata: {
                     style: speechStyle,
                   },
@@ -7395,6 +7838,1101 @@ async function startServer() {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Unable to build briefing.',
       });
+    }
+  });
+
+  app.get('/api/namaz', async (req, res) => {
+    try {
+      const city = typeof req.query.city === 'string' ? req.query.city.trim().slice(0, 80) : '';
+      const country = typeof req.query.country === 'string' ? req.query.country.trim().slice(0, 60) : 'India';
+      const lat = typeof req.query.lat === 'string' ? Number(req.query.lat) : NaN;
+      const lng = typeof req.query.lng === 'string' ? Number(req.query.lng) : NaN;
+      const school = req.query.school === '0' ? '0' : '1'; // 1 = Hanafi (default in India), 0 = Shafi
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 9000);
+      try {
+        const useCoords = Number.isFinite(lat) && Number.isFinite(lng);
+        const url = useCoords
+          ? `https://api.aladhan.com/v1/timings?latitude=${encodeURIComponent(String(lat))}&longitude=${encodeURIComponent(String(lng))}&method=1&school=${school}`
+          : `https://api.aladhan.com/v1/timingsByCity?city=${encodeURIComponent(city || 'Delhi')}&country=${encodeURIComponent(country)}&method=1&school=${school}`;
+
+        const resp = await fetch(url, {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (!resp.ok) {
+          throw new Error(`Prayer API returned ${resp.status}`);
+        }
+        const json = (await resp.json()) as {
+          code?: number;
+          data?: {
+            timings?: Record<string, string>;
+            date?: {
+              readable?: string;
+              hijri?: {
+                date?: string;
+                day?: string;
+                month?: { en?: string };
+                year?: string;
+              };
+            };
+            meta?: { timezone?: string; method?: { name?: string } };
+          };
+        };
+        const rawTimings = json.data?.timings || {};
+        const cleanTime = (v?: string) => String(v || '').split(' ')[0].trim();
+        res.json({
+          ok: true,
+          city: useCoords ? city || 'Current GPS Location' : city || 'Delhi',
+          timezone: json.data?.meta?.timezone || 'Asia/Kolkata',
+          method: json.data?.meta?.method?.name || 'University of Islamic Sciences, Karachi',
+          school: school === '1' ? 'Hanafi' : 'Shafi',
+          readableDate: json.data?.date?.readable || '',
+          hijriDate: json.data?.date?.hijri
+            ? `${json.data.date.hijri.day || ''} ${json.data.date.hijri.month?.en || ''} ${json.data.date.hijri.year || ''}`.trim()
+            : '',
+          timings: {
+            Fajr: cleanTime(rawTimings.Fajr),
+            Sunrise: cleanTime(rawTimings.Sunrise),
+            Dhuhr: cleanTime(rawTimings.Dhuhr),
+            Asr: cleanTime(rawTimings.Asr),
+            Maghrib: cleanTime(rawTimings.Maghrib),
+            Isha: cleanTime(rawTimings.Isha),
+          },
+        });
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to fetch Namaz timings right now.',
+      });
+    }
+  });
+
+  app.get('/api/news', async (req, res) => {
+    const topic = String(req.query.topic || 'india').toLowerCase();
+    const feedMap: Record<string, string> = {
+      india: 'https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en',
+      hindi: 'https://news.google.com/rss?hl=hi&gl=IN&ceid=IN:hi',
+      tech: 'https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en',
+      cricket: 'https://news.google.com/rss/search?q=cricket+india&hl=en-IN&gl=IN&ceid=IN:en',
+      business: 'https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-IN&gl=IN&ceid=IN:en',
+      world: 'https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-IN&gl=IN&ceid=IN:en',
+    };
+    const rssUrl = feedMap[topic] || feedMap.india;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    const decodeXml = (s: string) =>
+      s
+        .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;/g, "'")
+        .trim();
+
+    try {
+      const r = await fetch(rssUrl, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+      });
+      if (!r.ok) throw new Error(`News feed HTTP ${r.status}`);
+      const xml = await r.text();
+      const items: Array<{ title: string; link: string; pubDate: string; source: string }> = [];
+      const itemRegex = /<item>([\s\S]*?)<\/item>/g;
+      let match: RegExpExecArray | null;
+      while ((match = itemRegex.exec(xml)) !== null && items.length < 6) {
+        const block = match[1];
+        const titleRaw = (block.match(/<title>([\s\S]*?)<\/title>/) || [])[1] || '';
+        const linkRaw = (block.match(/<link>([\s\S]*?)<\/link>/) || [])[1] || '';
+        const pubRaw = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/) || [])[1] || '';
+        const srcRaw = (block.match(/<source[^>]*>([\s\S]*?)<\/source>/) || [])[1] || '';
+        const cleanTitle = decodeXml(titleRaw).replace(/\s+-\s+[^-]+$/, '').trim();
+        const link = decodeXml(linkRaw);
+        if (cleanTitle && link) {
+          items.push({
+            title: cleanTitle,
+            link,
+            pubDate: decodeXml(pubRaw),
+            source: decodeXml(srcRaw) || 'News',
+          });
+        }
+      }
+      res.json({ ok: true, topic, items, updatedAt: Date.now() });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to load live news right now.',
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
+  app.post('/api/smart/analyze', async (req, res) => {
+    try {
+      const {
+        mode,
+        text = '',
+        extra = '',
+        targetLang = 'English',
+        imageBase64,
+        mimeType = 'image/jpeg',
+      } = req.body as {
+        mode: 'food' | 'outfit' | 'price' | 'shayari' | 'translate' | 'gift' | 'decision';
+        text?: string;
+        extra?: string;
+        targetLang?: string;
+        imageBase64?: string;
+        mimeType?: string;
+      };
+
+      const safeText = String(text || '').trim().slice(0, 1800);
+      const safeExtra = String(extra || '').trim().slice(0, 500);
+
+      let prompt = '';
+      if (mode === 'food') {
+        prompt = `You are a practical Indian nutrition coach. Analyze the food plate${safeText ? ` ("${safeText}")` : ''}${imageBase64 ? ' in the attached photo' : ''}. Reply concisely in Hinglish with:\n1. Items identified\n2. Estimated Calories (kcal)\n3. Rough Protein / Carbs / Fat\n4. Oil/Sugar check\n5. One quick healthy tip.`;
+      } else if (mode === 'outfit') {
+        prompt = `You are a sharp Indian men's/unisex fashion stylist. Event/occasion: "${safeExtra || 'Casual outing'}". Details: "${safeText || 'suggest a complete look'}"${imageBase64 ? ' (see attached clothing photo)' : ''}. Reply concisely in Hinglish with best color combo, outfit pieces, footwear, watch/accessory, and 1 grooming tip.`;
+      } else if (mode === 'price') {
+        prompt = `You are a smart Indian market shopping guide. Item: "${safeText || 'item in attached photo'}". Seller quote/context: "${safeExtra || 'none'}". Reply concisely in Hinglish with:\n1. Typical India market fair price range (₹)\n2. Online vs local difference\n3. Bargaining target price & 2 smart tips to check quality/fake.`;
+      } else if (mode === 'shayari') {
+        prompt = `Write fresh, original, emotional Hinglish content for mood "${safeExtra || 'Attitude'}"${safeText ? ` about "${safeText}"` : ''}. Output cleanly with these 3 sections:\n**Shayari:** (4 crisp lines)\n**Instagram Caption:** (1 catchy line + 2 hashtags)\n**WhatsApp Status:** (1 punchy short line)`;
+      } else if (mode === 'translate') {
+        prompt = `Translate the following text naturally and accurately into ${targetLang}. Return ONLY the translated text without quotes, notes, or explanation:\n\n${safeText}`;
+      } else if (mode === 'gift') {
+        prompt = `Suggest a warm, short Hinglish birthday/anniversary wish AND 4 practical gift ideas in India for "${safeText || 'a close friend'}" (Relation: ${safeExtra || 'Friend / Family'}). Keep it crisp and ready to copy.`;
+      } else if (mode === 'decision') {
+        prompt = `Help decide between these options: ${safeText}. Reply concisely in Hinglish with quick Pros, Cons, and one clear Smart Recommendation.`;
+      } else {
+        res.status(400).json({ ok: false, error: 'Unsupported smart mode.' });
+        return;
+      }
+
+      const parts: Array<Record<string, unknown>> = [{ text: prompt }];
+      if (imageBase64 && typeof imageBase64 === 'string') {
+        const cleaned = imageBase64.includes(',')
+          ? imageBase64.split(',').pop() || ''
+          : imageBase64;
+        if (cleaned) {
+          parts.push({
+            inlineData: {
+              mimeType: String(mimeType || 'image/jpeg'),
+              data: cleaned,
+            },
+          });
+        }
+      }
+
+      const response = await generateContentWithFallback(getAiClient(), {
+        model: 'gemini-helium',
+        contents: [{ role: 'user', parts }],
+      });
+
+      const out = (response.text || '').trim();
+      if (!out) {
+        throw new Error('Empty AI response.');
+      }
+      res.json({ ok: true, result: out });
+    } catch (err) {
+      const msg = isTransientGeminiError(err)
+        ? 'AI thoda busy hai — 2 second baad dobara try karein.'
+        : err instanceof Error
+          ? err.message
+          : 'Smart analysis failed.';
+      res.status(502).json({ ok: false, error: msg });
+    }
+  });
+
+  async function fetchFreeAiPhotoDataUrl(promptText: string, width: number, height: number): Promise<string | null> {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 14_000);
+    try {
+      const seed = Math.floor(Math.random() * 999999);
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(promptText)}?width=${width}&height=${height}&nologo=true&seed=${seed}`;
+      const r = await fetch(url, {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+      });
+      if (!r.ok) return null;
+      const contentType = r.headers.get('content-type') || '';
+      if (!contentType.startsWith('image/')) return null;
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (buf.byteLength < 1500) return null;
+      return `data:${contentType.split(';')[0]};base64,${buf.toString('base64')}`;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+
+  app.post('/api/studio/photo', async (req, res) => {
+    try {
+      const {
+        prompt,
+        aspectRatio = '1:1',
+        style = 'Realistic',
+      } = (req.body || {}) as {
+        prompt?: string;
+        aspectRatio?: '1:1' | '16:9' | '9:16';
+        style?: string;
+      };
+      if (typeof prompt !== 'string' || !prompt.trim()) {
+        res.status(400).json({ ok: false, error: 'Photo prompt likhein.' });
+        return;
+      }
+      const dims =
+        aspectRatio === '16:9'
+          ? { w: 1024, h: 576 }
+          : aspectRatio === '9:16'
+            ? { w: 576, h: 1024 }
+            : { w: 768, h: 768 };
+
+      // Enhance non-English prompt cleanly using free gemini-helium
+      let enhancedPrompt = `${prompt.trim()}, ${style} photography, ultra detailed, high quality, sharp focus`;
+      try {
+        const enh = await generateContentWithFallback(getAiClient(), {
+          model: 'gemini-helium',
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  text: `Rewrite this photo idea into ONE crisp English AI image prompt (max 32 words, no quotes, style: ${style}): ${prompt.trim()}`,
+                },
+              ],
+            },
+          ],
+        });
+        if (enh.text?.trim()) enhancedPrompt = enh.text.trim().slice(0, 260);
+      } catch {
+        // Keep original enhanced prompt
+      }
+
+      const dataUrl = await fetchFreeAiPhotoDataUrl(enhancedPrompt, dims.w, dims.h);
+      if (dataUrl) {
+        res.json({
+          ok: true,
+          kind: 'raster',
+          imageDataUrl: dataUrl,
+          promptUsed: enhancedPrompt,
+          width: dims.w,
+          height: dims.h,
+        });
+        return;
+      }
+
+      // Reliable fallback: free Gemini vector artwork (frontend converts to HD PNG)
+      const svgArt = await generateSvgArtwork(getAiClient(), {
+        prompt: prompt.trim(),
+        aspectRatio,
+        style,
+      });
+      res.json({
+        ok: true,
+        kind: 'svg',
+        svgCode: svgArt.svg,
+        title: svgArt.title || prompt.trim(),
+        promptUsed: enhancedPrompt,
+        width: dims.w,
+        height: dims.h,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Photo generation failed.',
+      });
+    }
+  });
+
+  app.post('/api/studio/video-script', async (req, res) => {
+    try {
+      const {
+        topic,
+        format = '9:16',
+        style = 'Cinematic',
+      } = (req.body || {}) as {
+        topic?: string;
+        format?: '9:16' | '16:9';
+        style?: string;
+      };
+      if (typeof topic !== 'string' || !topic.trim()) {
+        res.status(400).json({ ok: false, error: 'Video ka topic likhein.' });
+        return;
+      }
+
+      const scriptResp = await generateContentWithFallback(getAiClient(), {
+        model: 'gemini-helium',
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              {
+                text: `Create a 4-scene short video storyboard for topic: "${topic.trim()}" (Style: ${style}).
+Return ONLY valid JSON with no markdown fences:
+{
+  "title": "short catchy title",
+  "scenes": [
+    {
+      "heading": "2-4 word scene title",
+      "caption": "1 short Hinglish voiceover/subtitle line (max 14 words)",
+      "imagePrompt": "vivid English visual prompt for AI image (max 22 words)",
+      "accent": "#38BDF8",
+      "bgTop": "#0B1220",
+      "bgBottom": "#1E293B"
+    }
+  ]
+}`,
+              },
+            ],
+          },
+        ],
+      });
+
+      const rawJson = (scriptResp.text || '')
+        .replace(/^```(?:json)?/i, '')
+        .replace(/```$/i, '')
+        .trim();
+
+      let parsed: {
+        title?: string;
+        scenes?: Array<{
+          heading?: string;
+          caption?: string;
+          imagePrompt?: string;
+          accent?: string;
+          bgTop?: string;
+          bgBottom?: string;
+        }>;
+      } = {};
+      try {
+        parsed = JSON.parse(rawJson);
+      } catch {
+        parsed = {
+          title: topic.trim().slice(0, 40),
+          scenes: [
+            { heading: 'Intro', caption: topic.trim(), imagePrompt: `${topic.trim()}, cinematic intro`, accent: '#38BDF8', bgTop: '#061326', bgBottom: '#0F294A' },
+            { heading: 'Highlights', caption: 'Dekhiye iski sabse khaas baat', imagePrompt: `${topic.trim()}, dramatic wide shot`, accent: '#F59E0B', bgTop: '#1E1B4B', bgBottom: '#312E81' },
+            { heading: 'Details', caption: 'Har detail me perfection aur style', imagePrompt: `${topic.trim()}, close up macro shot`, accent: '#10B981', bgTop: '#042F2E', bgBottom: '#115E59' },
+            { heading: 'Thank You', caption: 'Share karein aur judein rahein!', imagePrompt: `${topic.trim()}, glowing finale`, accent: '#F43F5E', bgTop: '#4C0519', bgBottom: '#881337' },
+          ],
+        };
+      }
+
+      const rawScenes = (parsed.scenes || []).slice(0, 4);
+      const dims = format === '16:9' ? { w: 960, h: 540 } : { w: 540, h: 960 };
+
+      // Fetch free AI visuals for all scenes in parallel (safe fallback to gradient cards)
+      const scenes = await Promise.all(
+        rawScenes.map(async (sc, idx) => {
+          const promptImg = sc.imagePrompt || `${topic.trim()} scene ${idx + 1}, ${style}`;
+          const imageDataUrl = await fetchFreeAiPhotoDataUrl(promptImg, dims.w, dims.h);
+          return {
+            heading: sc.heading || `Scene ${idx + 1}`,
+            caption: sc.caption || topic.trim(),
+            accent: sc.accent || '#38BDF8',
+            bgTop: sc.bgTop || '#0B1220',
+            bgBottom: sc.bgBottom || '#1E293B',
+            imageDataUrl,
+          };
+        })
+      );
+
+      res.json({
+        ok: true,
+        title: parsed.title || topic.trim(),
+        format,
+        scenes,
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Video script generation failed.',
+      });
+    }
+  });
+
+  app.post('/api/studio/code', async (req, res) => {
+    try {
+      const {
+        kind = 'website',
+        prompt,
+        currentHtml,
+        themeStyle,
+      } = (req.body || {}) as {
+        kind?: 'website' | 'app';
+        prompt?: string;
+        currentHtml?: string;
+        themeStyle?: string;
+      };
+      if (typeof prompt !== 'string' || !prompt.trim()) {
+        res.status(400).json({ ok: false, error: 'Prompt likhein ki kya banana hai.' });
+        return;
+      }
+
+      const isEdit = typeof currentHtml === 'string' && currentHtml.trim().length > 80;
+      const themeLine =
+        typeof themeStyle === 'string' && themeStyle.trim()
+          ? `Visual theme preference: ${themeStyle.trim().slice(0, 40)}.`
+          : '';
+
+      const spec = isEdit
+        ? `You are updating an existing standalone single-file HTML ${kind === 'app' ? 'mobile web app' : 'website'}.
+Apply the user's requested changes carefully while keeping everything else intact and working.
+- Keep it ONE standalone HTML file (inline <style> and <script>).
+- Never use alert()/confirm()/prompt() or external broken image URLs.
+- Return ONLY the full updated raw HTML starting with <!DOCTYPE html> and ending with </html> (no markdown fences, no explanation).`
+        : kind === 'app'
+          ? `Build a complete, genuinely interactive mobile web APP as ONE standalone HTML file (inline <style> and <script>). Requirements:
+- Looks like a sleek modern mobile app (max-width 420px centered container, rounded cards, smooth animations, dark modern UI by default with clear high-contrast text, crisp buttons).
+- Every button, input, calculator, tracker, timer, or game described MUST actually work with real JavaScript (no dummy placeholder alerts!).
+- Use localStorage safely inside try/catch if persistence makes sense.
+- Do NOT use external CDNs that could fail offline, and do NOT use alert()/confirm()/prompt().
+- ${themeLine}
+- Return ONLY the raw HTML starting with <!DOCTYPE html> and ending with </html> (no markdown fences, no explanation).`
+          : `Build a complete, stunning, responsive WEBSITE as ONE standalone HTML file (inline <style> and <script>). Requirements:
+- Modern professional design (clean navbar, bold hero section with CTA, features/services cards, showcase/gallery section using sleek CSS gradients/SVG icons, testimonials or stats, pricing or highlights if relevant, contact section with inline form confirmation, and footer).
+- Responsive mobile & desktop layout, smooth scroll, hover animations, working interactive UI (mobile menu toggle, smooth nav links, interactive tabs/filters where fitting, inline form confirmation — no alert()).
+- If brand is not specified, craft a polished fitting brand name. Do NOT use external image URLs that break; use rich CSS gradients, geometric patterns, and inline SVG graphics.
+- ${themeLine}
+- Return ONLY the raw HTML starting with <!DOCTYPE html> and ending with </html> (no markdown fences, no explanation).`;
+
+      const userText = isEdit
+        ? `${spec}\n\nExisting HTML:\n${currentHtml.trim().slice(0, 60_000)}\n\nRequested changes: ${prompt.trim()}`
+        : `${spec}\n\nUser request: ${prompt.trim()}`;
+
+      const aiResp = await generateContentWithFallback(getAiClient(), {
+        model: 'gemini-helium',
+        contents: [
+          {
+            role: 'user',
+            parts: [{ text: userText }],
+          },
+        ],
+      });
+
+      let html = (aiResp.text || '').trim();
+      html = html.replace(/^```(?:html)?\s*/i, '').replace(/\s*```$/i, '').trim();
+      const docIdx = html.toLowerCase().indexOf('<!doctype html');
+      if (docIdx > 0) html = html.slice(docIdx);
+      const htmlClose = html.toLowerCase().lastIndexOf('</html>');
+      if (htmlClose > 0) html = html.slice(0, htmlClose + 7);
+
+      if (!html.includes('<html') && !html.includes('<body')) {
+        throw new Error('Could not generate valid HTML code. Try a clearer description.');
+      }
+
+      res.json({ ok: true, kind, html });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Code generation failed.',
+      });
+    }
+  });
+
+  // =========================================================================
+  // GitHub OAuth 2.0 Integration (Connect, Save Generated Apps & Download ZIP)
+  // =========================================================================
+  const GH_AUTH_URL = 'https://github.com/login/oauth/authorize';
+  const GH_TOKEN_URL = 'https://github.com/login/oauth/access_token';
+  const GH_API_BASE = 'https://api.github.com';
+  const GH_SAFE_SEGMENT = /^[A-Za-z0-9_.-]{1,100}$/;
+  const GH_SAFE_REF = /^[A-Za-z0-9_./-]{1,100}$/;
+
+  const GH_SESSION_COOKIE_OPTS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/',
+  };
+  const GH_STATE_COOKIE_OPTS = {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+    path: '/auth/callback',
+  };
+
+  function getGitHubHeaders(token?: string | null): Record<string, string> {
+    const headers: Record<string, string> = {
+      Accept: 'application/vnd.github+json',
+      'User-Agent': 'Jarvis-Studio-App',
+      'X-GitHub-Api-Version': '2022-11-28',
+    };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    return headers;
+  }
+
+  app.get('/api/github/auth/url', (_req, res) => {
+    const clientId = process.env['GITHUB_CLIENT_ID'];
+    if (!clientId) {
+      res.status(400).json({
+        ok: false,
+        needsSetup: true,
+        error: 'GITHUB_CLIENT_ID Settings > Secrets me set nahi hai.',
+      });
+      return;
+    }
+    const { state, nonce } = createOAuthState();
+    res.cookie(STATE_COOKIE_NAME, nonce, {
+      ...GH_STATE_COOKIE_OPTS,
+      maxAge: 10 * 60 * 1000,
+    });
+    const params = new URLSearchParams({
+      client_id: clientId,
+      redirect_uri: getRedirectUri('/auth/callback'),
+      response_type: 'code',
+      scope: 'repo read:user',
+      state,
+    });
+    res.json({ ok: true, url: `${GH_AUTH_URL}?${params.toString()}` });
+  });
+
+  app.get(['/auth/callback', '/auth/callback/'], async (req, res) => {
+    const error = typeof req.query['error'] === 'string' ? req.query['error'] : undefined;
+    const code = typeof req.query['code'] === 'string' ? req.query['code'] : undefined;
+    const state = typeof req.query['state'] === 'string' ? req.query['state'] : undefined;
+    const stateNonce = req.cookies?.[STATE_COOKIE_NAME] as string | undefined;
+
+    res.clearCookie(STATE_COOKIE_NAME, GH_STATE_COOKIE_OPTS);
+
+    if (error || !code || !consumeOAuthState(state, stateNonce)) {
+      res
+        .status(400)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, error || 'Invalid OAuth state'));
+      return;
+    }
+
+    try {
+      const tokenResp = await fetch(GH_TOKEN_URL, {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          client_id: process.env['GITHUB_CLIENT_ID'] || '',
+          client_secret: process.env['GITHUB_CLIENT_SECRET'] || '',
+          code,
+          redirect_uri: getRedirectUri('/auth/callback'),
+        }),
+      });
+      const tokenData = (await tokenResp.json()) as {
+        access_token?: string;
+        error?: string;
+        error_description?: string;
+      };
+      if (!tokenResp.ok || !tokenData.access_token) {
+        throw new Error(tokenData.error_description || tokenData.error || 'Token exchange failed');
+      }
+
+      const sessionId = nodeCrypto.randomBytes(32).toString('hex');
+      saveSessionToken(sessionId, tokenData.access_token);
+      res.cookie(SESSION_COOKIE_NAME, sessionId, {
+        ...GH_SESSION_COOKIE_OPTS,
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.type('html').send(renderOAuthCallbackHtml(true));
+    } catch (err) {
+      console.error('GitHub OAuth callback error:', err);
+      // Avoid 502/503/504: AI Studio Nginx intercepts them with warmup.html
+      res
+        .status(500)
+        .type('html')
+        .send(renderOAuthCallbackHtml(false, 'GitHub token exchange failed'));
+    }
+  });
+
+  app.get('/api/github/status', async (req, res) => {
+    const configured = Boolean(
+      process.env['GITHUB_CLIENT_ID'] && process.env['GITHUB_CLIENT_SECRET']
+    );
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const token = getSessionToken(sid);
+    if (!token) {
+      res.json({ ok: true, configured, connected: false });
+      return;
+    }
+    try {
+      const userResp = await fetch(`${GH_API_BASE}/user`, {
+        headers: getGitHubHeaders(token),
+      });
+      if (!userResp.ok) {
+        res.json({ ok: true, configured, connected: false });
+        return;
+      }
+      const u = (await userResp.json()) as {
+        login?: string;
+        name?: string;
+        avatar_url?: string;
+        html_url?: string;
+      };
+      res.json({
+        ok: true,
+        configured,
+        connected: true,
+        user: {
+          login: u.login || '',
+          name: u.name || u.login || '',
+          avatarUrl: u.avatar_url || '',
+          profileUrl: u.html_url || '',
+        },
+      });
+    } catch {
+      res.json({ ok: true, configured, connected: true });
+    }
+  });
+
+  app.post('/api/github/logout', (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ ok: false, error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    deleteSessionToken(sid);
+    res.clearCookie(SESSION_COOKIE_NAME, GH_SESSION_COOKIE_OPTS);
+    res.json({ ok: true });
+  });
+
+  app.get('/api/github/repos', async (req, res) => {
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const token = getSessionToken(sid);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Pehle GitHub account connect karein.' });
+      return;
+    }
+    try {
+      const ghResp = await fetch(
+        `${GH_API_BASE}/user/repos?sort=updated&per_page=40&affiliation=owner,collaborator`,
+        { headers: getGitHubHeaders(token) }
+      );
+      if (!ghResp.ok) {
+        res.status(ghResp.status === 401 ? 401 : 500).json({
+          ok: false,
+          error: 'GitHub repositories fetch nahi ho payin.',
+        });
+        return;
+      }
+      const raw = (await ghResp.json()) as Array<{
+        id: number;
+        name: string;
+        full_name: string;
+        owner?: { login?: string };
+        default_branch?: string;
+        private?: boolean;
+        html_url: string;
+        updated_at?: string;
+        description?: string | null;
+      }>;
+      const repos = raw.map((r) => ({
+        id: r.id,
+        name: r.name,
+        fullName: r.full_name,
+        owner: r.owner?.login || '',
+        defaultBranch: r.default_branch || 'main',
+        isPrivate: Boolean(r.private),
+        htmlUrl: r.html_url,
+        updatedAt: r.updated_at || '',
+        description: r.description || '',
+      }));
+      res.json({ ok: true, repos });
+    } catch {
+      res.status(500).json({ ok: false, error: 'GitHub repos load karte samay error aaya.' });
+    }
+  });
+
+  app.get('/api/github/download', async (req, res) => {
+    const owner = typeof req.query['owner'] === 'string' ? req.query['owner'].trim() : '';
+    const repo = typeof req.query['repo'] === 'string' ? req.query['repo'].trim() : '';
+    const rawRef = typeof req.query['ref'] === 'string' ? req.query['ref'].trim() : '';
+
+    if (
+      !GH_SAFE_SEGMENT.test(owner) ||
+      !GH_SAFE_SEGMENT.test(repo) ||
+      owner === '.' ||
+      owner === '..' ||
+      repo === '.' ||
+      repo === '..'
+    ) {
+      res.status(400).json({ ok: false, error: 'Sahi GitHub owner aur repo naam dalein.' });
+      return;
+    }
+    const safeRef = rawRef && GH_SAFE_REF.test(rawRef) && !rawRef.includes('..') ? rawRef : '';
+
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const token = getSessionToken(sid);
+    const zipUrl = safeRef
+      ? `${GH_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zipball/${encodeURIComponent(safeRef)}`
+      : `${GH_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zipball`;
+
+    try {
+      const ghResp = await fetch(zipUrl, {
+        headers: getGitHubHeaders(token),
+        redirect: 'follow',
+      });
+      if (!ghResp.ok) {
+        res.status(ghResp.status === 404 ? 404 : ghResp.status === 401 ? 401 : 400).json({
+          ok: false,
+          error:
+            ghResp.status === 404
+              ? 'Repo nahi mila (private repo ke liye pehle GitHub connect karein).'
+              : 'GitHub repo download nahi ho paya.',
+        });
+        return;
+      }
+      const buf = Buffer.from(await ghResp.arrayBuffer());
+      const filename = `${repo.replace(/[^A-Za-z0-9_.-]/g, '-')}.zip`;
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+      res.setHeader('Content-Length', String(buf.byteLength));
+      res.send(buf);
+    } catch {
+      res.status(500).json({ ok: false, error: 'ZIP download karte samay error aaya.' });
+    }
+  });
+
+  app.post('/api/github/save', async (req, res) => {
+    if (!isAllowedRequestOrigin(req.headers.origin)) {
+      res.status(403).json({ ok: false, error: 'Forbidden origin' });
+      return;
+    }
+    const sid = req.cookies?.[SESSION_COOKIE_NAME] as string | undefined;
+    const token = getSessionToken(sid);
+    if (!token) {
+      res.status(401).json({ ok: false, error: 'Pehle GitHub account connect karein.' });
+      return;
+    }
+
+    const {
+      repoName,
+      html,
+      kind = 'app',
+      description = '',
+      isPrivate = false,
+      commitMessage,
+    } = (req.body || {}) as {
+      repoName?: string;
+      html?: string;
+      kind?: 'website' | 'app';
+      description?: string;
+      isPrivate?: boolean;
+      commitMessage?: string;
+    };
+
+    const cleanRepo = String(repoName || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 70);
+
+    if (!cleanRepo || !GH_SAFE_SEGMENT.test(cleanRepo)) {
+      res.status(400).json({ ok: false, error: 'Sahi repository naam likhein (e.g. my-jarvis-app).' });
+      return;
+    }
+    if (typeof html !== 'string' || html.trim().length < 20) {
+      res.status(400).json({ ok: false, error: 'Save karne ke liye valid HTML content nahi mila.' });
+      return;
+    }
+
+    try {
+      // 1. Identify GitHub owner
+      const userResp = await fetch(`${GH_API_BASE}/user`, {
+        headers: getGitHubHeaders(token),
+      });
+      if (!userResp.ok) {
+        res.status(401).json({ ok: false, error: 'GitHub session expire ho gaya hai. Dobara connect karein.' });
+        return;
+      }
+      const userData = (await userResp.json()) as { login?: string };
+      const owner = userData.login || '';
+      if (!owner) throw new Error('GitHub username nahi mila.');
+
+      // 2. Ensure repository exists (create if 404)
+      const repoCheck = await fetch(
+        `${GH_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(cleanRepo)}`,
+        { headers: getGitHubHeaders(token) }
+      );
+      let repoHtmlUrl = `https://github.com/${owner}/${cleanRepo}`;
+      if (repoCheck.status === 404) {
+        const createResp = await fetch(`${GH_API_BASE}/user/repos`, {
+          method: 'POST',
+          headers: { ...getGitHubHeaders(token), 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: cleanRepo,
+            description: description || `Built with Jarvis Free AI ${kind === 'website' ? 'Website' : 'App'} Builder`,
+            private: Boolean(isPrivate),
+            auto_init: false,
+          }),
+        });
+        if (!createResp.ok) {
+          const errText = await createResp.text();
+          throw new Error(`Repo create nahi ho paya: ${errText.slice(0, 140)}`);
+        }
+        const created = (await createResp.json()) as { html_url?: string };
+        if (created.html_url) repoHtmlUrl = created.html_url;
+      } else if (!repoCheck.ok) {
+        throw new Error('Repository check karne me error aaya.');
+      }
+
+      // Helper to create/update a file in GitHub repo
+      const putRepoFile = async (filePath: string, contentText: string, message: string) => {
+        let sha: string | undefined;
+        const existingResp = await fetch(
+          `${GH_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(cleanRepo)}/contents/${filePath}`,
+          { headers: getGitHubHeaders(token) }
+        );
+        if (existingResp.ok) {
+          const existing = (await existingResp.json()) as { sha?: string };
+          sha = existing.sha;
+        }
+        const body: Record<string, unknown> = {
+          message,
+          content: Buffer.from(contentText, 'utf8').toString('base64'),
+        };
+        if (sha) body.sha = sha;
+        const putResp = await fetch(
+          `${GH_API_BASE}/repos/${encodeURIComponent(owner)}/${encodeURIComponent(cleanRepo)}/contents/${filePath}`,
+          {
+            method: 'PUT',
+            headers: { ...getGitHubHeaders(token), 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          }
+        );
+        if (!putResp.ok) {
+          const t = await putResp.text();
+          throw new Error(`File save failed (${filePath}): ${t.slice(0, 120)}`);
+        }
+      };
+
+      const msg =
+        typeof commitMessage === 'string' && commitMessage.trim()
+          ? commitMessage.trim().slice(0, 100)
+          : `Save ${kind} from Jarvis AI Studio`;
+
+      await putRepoFile('index.html', html, msg);
+      await putRepoFile(
+        'README.md',
+        `# ${cleanRepo}\n\n${description || `Generated with Jarvis Free AI ${kind === 'website' ? 'Website' : 'App'} Builder.`}\n\nOpen \`index.html\` directly in any browser or enable **GitHub Pages** in repo Settings to host it free.\n`,
+        'Add README'
+      );
+
+      res.json({
+        ok: true,
+        owner,
+        repo: cleanRepo,
+        htmlUrl: repoHtmlUrl,
+        downloadUrl: `/api/github/download?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(cleanRepo)}`,
+      });
+    } catch (err) {
+      res.status(500).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'GitHub par save karne me error aaya.',
+      });
+    }
+  });
+
+  app.get('/api/weather', async (req, res) => {
+    const rawLat = Number(req.query.lat);
+    const rawLng = Number(req.query.lng);
+    const cityLabel =
+      typeof req.query.city === 'string' && req.query.city.trim()
+        ? req.query.city.trim().slice(0, 60)
+        : '';
+
+    const lat = Number.isFinite(rawLat) && Math.abs(rawLat) <= 90 ? rawLat : 26.8467;
+    const lng = Number.isFinite(rawLng) && Math.abs(rawLng) <= 180 ? rawLng : 80.9462;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+
+    const wmoLabel = (code: number): { label: string; isRainy: boolean; isStorm: boolean } => {
+      if (code === 0) return { label: 'Clear Sky', isRainy: false, isStorm: false };
+      if (code <= 2) return { label: 'Partly Cloudy', isRainy: false, isStorm: false };
+      if (code === 3) return { label: 'Overcast', isRainy: false, isStorm: false };
+      if (code === 45 || code === 48) return { label: 'Foggy', isRainy: false, isStorm: false };
+      if (code >= 51 && code <= 57) return { label: 'Light Drizzle', isRainy: true, isStorm: false };
+      if (code >= 61 && code <= 67) return { label: 'Rain', isRainy: true, isStorm: false };
+      if (code >= 71 && code <= 77) return { label: 'Snow', isRainy: false, isStorm: false };
+      if (code >= 80 && code <= 82) return { label: 'Rain Showers', isRainy: true, isStorm: false };
+      if (code >= 95) return { label: 'Thunderstorm', isRainy: true, isStorm: true };
+      return { label: 'Cloudy', isRainy: false, isStorm: false };
+    };
+
+    try {
+      const url = `https://api.open-meteo.com/v1/forecast?latitude=${encodeURIComponent(String(lat))}&longitude=${encodeURIComponent(String(lng))}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,weather_code,wind_speed_10m&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto&forecast_days=4`;
+      const wxRes = await fetch(url, {
+        signal: controller.signal,
+        headers: { Accept: 'application/json' },
+      });
+      if (!wxRes.ok) {
+        throw new Error(`Weather API responded ${wxRes.status}`);
+      }
+      const data = (await wxRes.json()) as {
+        current?: {
+          temperature_2m?: number;
+          relative_humidity_2m?: number;
+          apparent_temperature?: number;
+          precipitation?: number;
+          weather_code?: number;
+          wind_speed_10m?: number;
+        };
+        daily?: {
+          time?: string[];
+          weather_code?: number[];
+          temperature_2m_max?: number[];
+          temperature_2m_min?: number[];
+          precipitation_probability_max?: number[];
+        };
+      };
+
+      const cur = data.current || {};
+      const curMeta = wmoLabel(Number(cur.weather_code ?? 0));
+      const days = (data.daily?.time || []).map((dateIso, i) => {
+        const meta = wmoLabel(Number(data.daily?.weather_code?.[i] ?? 0));
+        return {
+          dateIso,
+          condition: meta.label,
+          isRainy: meta.isRainy,
+          tempMax: Math.round(Number(data.daily?.temperature_2m_max?.[i] ?? 0)),
+          tempMin: Math.round(Number(data.daily?.temperature_2m_min?.[i] ?? 0)),
+          rainChance: Math.round(Number(data.daily?.precipitation_probability_max?.[i] ?? 0)),
+        };
+      });
+
+      const todayRain = days[0]?.rainChance ?? 0;
+      const tomorrowRain = days[1]?.rainChance ?? 0;
+      const tempC = Math.round(Number(cur.temperature_2m ?? 0));
+      let siteAlert = 'Mausam saaf hai — exterior paint, POP aur site work ke liye badhiya din hai.';
+      let alertLevel: 'ok' | 'warn' | 'danger' = 'ok';
+      if (curMeta.isStorm || todayRain >= 70) {
+        siteAlert = 'Tez baarish / toofan ka khatra! Exterior paint, putty aur open electrical kaam rok dein aur plywood dhak kar rakhein.';
+        alertLevel = 'danger';
+      } else if (curMeta.isRainy || todayRain >= 40 || tomorrowRain >= 60) {
+        siteAlert = `Baarish chance zyada hai (Aaj ${todayRain}%, Kal ${tomorrowRain}%). Waterproofing aur maal ko cover rakhein.`;
+        alertLevel = 'warn';
+      } else if (tempC >= 40) {
+        siteAlert = 'Tez garmi hai — workers ko paani/ORS pilayein aur dopahar me exterior plaster bacha kar karein.';
+        alertLevel = 'warn';
+      }
+
+      res.json({
+        ok: true,
+        lat,
+        lng,
+        city: cityLabel || 'Current Location',
+        current: {
+          tempC,
+          feelsLikeC: Math.round(Number(cur.apparent_temperature ?? tempC)),
+          humidity: Math.round(Number(cur.relative_humidity_2m ?? 0)),
+          windKmh: Math.round(Number(cur.wind_speed_10m ?? 0)),
+          precipitationMm: Number(cur.precipitation ?? 0),
+          condition: curMeta.label,
+          isRainy: curMeta.isRainy,
+          isStorm: curMeta.isStorm,
+        },
+        days,
+        siteAlert,
+        alertLevel,
+        updatedAt: Date.now(),
+      });
+    } catch (err) {
+      res.status(502).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'Unable to fetch weather right now.',
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
+  app.get('/api/rates/live', async (_req, res) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    let usdInr: number | null = null;
+    let gold24k10gInr: number | null = null;
+    let gold22k10gInr: number | null = null;
+    let silver1kgInr: number | null = null;
+    let sourceLabel = 'Live Market Feed';
+
+    try {
+      // 1. Live FX rate USD -> INR
+      try {
+        const fxRes = await fetch('https://open.er-api.com/v6/latest/USD', {
+          signal: controller.signal,
+          headers: { Accept: 'application/json' },
+        });
+        if (fxRes.ok) {
+          const fx = (await fxRes.json()) as { rates?: { INR?: number } };
+          if (typeof fx.rates?.INR === 'number' && Number.isFinite(fx.rates.INR)) {
+            usdInr = Math.round(fx.rates.INR * 100) / 100;
+          }
+        }
+      } catch {
+        // FX optional fallback below
+      }
+
+      // 2. Live Gold & Silver spot price in INR per troy oz -> convert to Indian retail-equivalent base
+      try {
+        const metalRes = await fetch('https://data-asg.goldprice.org/dbXRates/INR', {
+          signal: controller.signal,
+          headers: {
+            Accept: 'application/json',
+            'User-Agent': 'Mozilla/5.0',
+          },
+        });
+        if (metalRes.ok) {
+          const mj = (await metalRes.json()) as {
+            items?: Array<{ xauPrice?: number; xagPrice?: number }>;
+          };
+          const item = mj.items?.[0];
+          // 1 troy oz = 31.1034768 grams
+          if (typeof item?.xauPrice === 'number' && item.xauPrice > 0) {
+            const perGram24Spot = item.xauPrice / 31.1034768;
+            gold24k10gInr = Math.round(perGram24Spot * 10);
+            gold22k10gInr = Math.round(perGram24Spot * 10 * (22 / 24));
+            sourceLabel = 'goldprice.org (Intl. Spot Base INR)';
+          }
+          if (typeof item?.xagPrice === 'number' && item.xagPrice > 0) {
+            silver1kgInr = Math.round((item.xagPrice / 31.1034768) * 1000);
+          }
+        }
+      } catch {
+        // Metals fallback below
+      }
+
+      res.json({
+        ok: true,
+        updatedAt: Date.now(),
+        usdInr,
+        gold24k10gInr,
+        gold22k10gInr,
+        silver1kgInr,
+        source: gold24k10gInr ? sourceLabel : 'FX Live · Bullion unavailable',
+        note: 'Gold/Silver rates show international spot base in INR (local jeweller price adds GST 3% + import duty/making).',
+        fuelReference: [
+          { city: 'Delhi', petrol: 94.77, diesel: 87.67 },
+          { city: 'Mumbai', petrol: 103.50, diesel: 90.03 },
+          { city: 'Lucknow', petrol: 94.69, diesel: 87.81 },
+          { city: 'Patna', petrol: 105.23, diesel: 92.09 },
+          { city: 'Kolkata', petrol: 105.01, diesel: 91.82 },
+          { city: 'Bengaluru', petrol: 102.92, diesel: 88.99 },
+          { city: 'Hyderabad', petrol: 107.46, diesel: 95.70 },
+          { city: 'Chennai', petrol: 100.80, diesel: 92.39 },
+          { city: 'Jaipur', petrol: 104.72, diesel: 90.21 },
+          { city: 'Ahmedabad', petrol: 94.49, diesel: 90.17 },
+        ],
+      });
+    } finally {
+      clearTimeout(timeout);
     }
   });
 

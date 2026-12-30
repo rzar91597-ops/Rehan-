@@ -10,8 +10,12 @@ import {
   FileText,
   Globe,
   Mic,
+  Palette,
   Paperclip,
+  Pin,
+  Search,
   SlidersHorizontal,
+  Smile,
   Square,
   Volume2,
   X,
@@ -53,6 +57,13 @@ import { GeneratedSongCard } from './GeneratedSongCard';
 import { LocationCard } from './LocationCard';
 import { PhotoGalleryCard } from './PhotoGalleryCard';
 import { detectEmotionFromText } from '../lib/emotionEngine';
+import {
+  CHAT_THEME_PRESETS,
+  compressWallpaperFile,
+  loadChatTheme,
+  saveChatTheme,
+  type ChatThemeConfig,
+} from '../lib/chatTheme';
 import type {
   Attachment,
   ChatMessage,
@@ -119,6 +130,8 @@ interface ChatViewProps {
   onDeleteAllPhotosInMessage?: (messageId: string) => void;
   onDeleteGeneratedImage?: (messageId: string, imageId: string) => void;
   onDeleteGeneratedSong?: (messageId: string, songId: string) => void;
+  onToggleMessageReaction?: (messageId: string, emoji: string) => void;
+  onToggleMessagePin?: (messageId: string) => void;
 }
 
 function getTimeGreeting(addressAs?: string): string {
@@ -162,6 +175,52 @@ function blobToBase64(blob: Blob): Promise<string> {
   });
 }
 
+interface EmojiCategory {
+  id: string;
+  label: string;
+  emojis: string[];
+}
+
+const RECENT_EMOJIS_KEY = 'jarvis_recent_emojis_v1';
+
+const EMOJI_CATEGORIES: EmojiCategory[] = [
+  {
+    id: 'smileys',
+    label: 'Faces',
+    emojis: [
+      '😊', '😄', '😂', '🤣', '😍', '🥰', '😎', '🤩',
+      '😉', '😇', '🤔', '😅', '😜', '🤗', '😌', '😴',
+      '🥺', '😢', '😭', '😤', '😡', '🤯', '😱', '🫡',
+    ],
+  },
+  {
+    id: 'hands',
+    label: 'Hands',
+    emojis: [
+      '👍', '👎', '🙏', '👏', '🤝', '💪', '👌', '✌️',
+      '🤞', '🙌', '👋', '🫡', '❤️', '🔥', '💯', '✨',
+      '🎉', '🥳', '🏆', '💎', '🌟', '💔', '🤗', '🫶',
+    ],
+  },
+  {
+    id: 'work',
+    label: 'Kaam',
+    emojis: [
+      '🏗️', '🏠', '🪑', '📐', '🔨', '🧰', '💰', '💵',
+      '📱', '💻', '📞', '📍', '🗺️', '⏰', '📅', '📝',
+      '✅', '⚠️', '🚀', '⚡', '🎵', '🎬', '☕', '🍽️',
+    ],
+  },
+];
+
+function stripEmojisForSpeech(raw: string): string {
+  return raw
+    .replace(/\p{Extended_Pictographic}/gu, '')
+    .replace(/[\uFE0F\u200D]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function ChatView({
   messages,
   isGenerating,
@@ -199,6 +258,8 @@ export function ChatView({
   onDeleteAllPhotosInMessage,
   onDeleteGeneratedImage,
   onDeleteGeneratedSong,
+  onToggleMessageReaction,
+  onToggleMessagePin,
 }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<Attachment[]>([]);
@@ -213,6 +274,13 @@ export function ChatView({
   const [svgStyle, setSvgStyle] = useState<string>('illustration');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [confirmChatAction, setConfirmChatAction] = useState<'delete' | 'clear_all' | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showPinnedOnly, setShowPinnedOnly] = useState(false);
+  const [themeOpen, setThemeOpen] = useState(false);
+  const [chatTheme, setChatTheme] = useState<ChatThemeConfig>(() => loadChatTheme());
+  const wallpaperInputRef = useRef<HTMLInputElement | null>(null);
+  const themePickerRef = useRef<HTMLDivElement | null>(null);
 
   // Voice recording state
   const [isRecording, setIsRecording] = useState(false);
@@ -233,6 +301,70 @@ export function ChatView({
   const bottomRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Emoji picker state
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [emojiTab, setEmojiTab] = useState<string>('smileys');
+  const [recentEmojis, setRecentEmojis] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(RECENT_EMOJIS_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.slice(0, 12) : [];
+    } catch {
+      return [];
+    }
+  });
+  const emojiPickerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!emojiOpen && !themeOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (emojiOpen && emojiPickerRef.current && !emojiPickerRef.current.contains(e.target as Node)) {
+        setEmojiOpen(false);
+      }
+      if (themeOpen && themePickerRef.current && !themePickerRef.current.contains(e.target as Node)) {
+        setThemeOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setEmojiOpen(false);
+        setThemeOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [emojiOpen, themeOpen]);
+
+  const handleInsertEmoji = (emoji: string) => {
+    const el = textareaRef.current;
+    if (el) {
+      const start = el.selectionStart ?? input.length;
+      const end = el.selectionEnd ?? input.length;
+      const next = input.slice(0, start) + emoji + input.slice(end);
+      setInput(next);
+      window.requestAnimationFrame(() => {
+        el.focus();
+        const pos = start + emoji.length;
+        el.setSelectionRange(pos, pos);
+      });
+    } else {
+      setInput((prev) => prev + emoji);
+    }
+    setRecentEmojis((prev) => {
+      const next = [emoji, ...prev.filter((e) => e !== emoji)].slice(0, 12);
+      try {
+        window.localStorage.setItem(RECENT_EMOJIS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage error
+      }
+      return next;
+    });
+  };
   const voiceLockRef = useRef({
     enabled: Boolean(profile.voiceLockEnabled),
     ownerVoicePrint: profile.ownerVoicePrint ?? null,
@@ -530,10 +662,11 @@ export function ChatView({
         error?: string;
       };
       if (data.fallback === 'browser_tts' || (!resp.ok && resp.status === 429)) {
-        if (typeof window !== 'undefined' && 'speechSynthesis' in window && msg.content.trim()) {
+        const spokenFallback = stripEmojisForSpeech(msg.content).slice(0, 1200);
+        if (typeof window !== 'undefined' && 'speechSynthesis' in window && spokenFallback) {
           window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(msg.content.slice(0, 1200));
-          utter.lang = /[\u0900-\u097F]/.test(msg.content) ? 'hi-IN' : 'en-IN';
+          const utter = new SpeechSynthesisUtterance(spokenFallback);
+          utter.lang = /[\u0900-\u097F]/.test(spokenFallback) ? 'hi-IN' : 'en-IN';
           utter.onend = () => setSpeakingMessageId(null);
           utter.onerror = () => setSpeakingMessageId(null);
           setSpeakingMessageId(msg.id);
@@ -568,9 +701,11 @@ export function ChatView({
         msg.content.trim()
       ) {
         try {
+          const spokenFallback = stripEmojisForSpeech(msg.content).slice(0, 1200);
+          if (!spokenFallback) return;
           window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(msg.content.slice(0, 1200));
-          utter.lang = /[\u0900-\u097F]/.test(msg.content) ? 'hi-IN' : 'en-IN';
+          const utter = new SpeechSynthesisUtterance(spokenFallback);
+          utter.lang = /[\u0900-\u097F]/.test(spokenFallback) ? 'hi-IN' : 'en-IN';
           utter.onend = () => setSpeakingMessageId(null);
           utter.onerror = () => setSpeakingMessageId(null);
           setSpeakingMessageId(msg.id);
@@ -611,33 +746,204 @@ export function ChatView({
         ))
   );
 
+  const activeThemePreset =
+    CHAT_THEME_PRESETS.find((t) => t.id === chatTheme.id) || CHAT_THEME_PRESETS[0];
+
+  const updateTheme = (next: ChatThemeConfig) => {
+    setChatTheme(next);
+    saveChatTheme(next);
+  };
+
+  const handleWallpaperUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const dataUrl = await compressWallpaperFile(file);
+      updateTheme({ ...chatTheme, wallpaperDataUrl: dataUrl });
+    } catch {
+      // Ignore invalid image
+    }
+  };
+
+  const pinnedCount = messages.filter((m) => m.pinned).length;
+  const trimmedSearch = searchQuery.trim().toLowerCase();
+  const visibleMessages = messages.filter((m) => {
+    if (showPinnedOnly && !m.pinned) return false;
+    if (trimmedSearch && !m.content.toLowerCase().includes(trimmedSearch)) return false;
+    return true;
+  });
+
+  const QUICK_REACTIONS = ['👍', '❤️', '😂', '🔥', '🙏'];
+
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-transparent">
-      {messages.length > 0 &&
-        (onDeleteActiveChat || onDeleteAllMediaInChat || onClearAllChats) && (
-          <div className="px-4 sm:px-6 py-1.5 border-b border-zinc-200/70 dark:border-sky-500/15 bg-white/60 dark:bg-[#070E18]/65 backdrop-blur-sm shrink-0">
-            <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
-              <div className="flex items-center gap-2 min-w-0 text-zinc-500 dark:text-zinc-400">
-                <span className="truncate font-medium text-zinc-700 dark:text-zinc-200">
-                  {activeConversationTitle || 'Active Chat'}
-                </span>
-                <span aria-hidden="true">·</span>
-                <span className="tabular-nums whitespace-nowrap shrink-0">
-                  {messages.length} {messages.length === 1 ? 'message' : 'messages'}
-                </span>
+    <div
+      className={`relative flex-1 flex flex-col min-h-0 bg-transparent ${activeThemePreset.surfaceClass}`}
+    >
+      {chatTheme.wallpaperDataUrl && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 bg-cover bg-center bg-no-repeat"
+          style={{
+            backgroundImage: `url(${chatTheme.wallpaperDataUrl})`,
+            opacity: chatTheme.wallpaperOpacity,
+          }}
+        />
+      )}
+
+      {messages.length > 0 && (
+        <div className="relative z-20 px-4 sm:px-6 py-1.5 border-b border-zinc-200/70 dark:border-sky-500/15 bg-white/75 dark:bg-[#070E18]/75 backdrop-blur-sm shrink-0 space-y-1.5">
+          <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0 text-zinc-500 dark:text-zinc-400">
+              <span className="truncate font-medium text-zinc-700 dark:text-zinc-200">
+                {activeConversationTitle || 'Active Chat'}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums whitespace-nowrap shrink-0">
+                {messages.length} {messages.length === 1 ? 'message' : 'messages'}
+              </span>
+              {pinnedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowPinnedOnly((v) => !v)}
+                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    showPinnedOnly
+                      ? 'bg-amber-500/20 border-amber-500/40 text-amber-700 dark:text-amber-300'
+                      : 'border-zinc-200 dark:border-sky-500/20 text-zinc-600 dark:text-zinc-300 hover:border-amber-500/40'
+                  }`}
+                >
+                  <Pin className="w-3 h-3" />
+                  <span>{pinnedCount} Pinned</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchOpen((v) => !v);
+                  if (searchOpen) setSearchQuery('');
+                }}
+                title="Search chat messages"
+                className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  searchOpen
+                    ? 'bg-sky-600/15 text-sky-700 dark:text-sky-300'
+                    : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-sky-500/10'
+                }`}
+              >
+                <Search className="w-3 h-3" />
+                <span className="hidden sm:inline">Search</span>
+              </button>
+
+              <div ref={themePickerRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => setThemeOpen((v) => !v)}
+                  title="Chat Theme & Wallpaper"
+                  className={`inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    themeOpen
+                      ? 'bg-sky-600/15 text-sky-700 dark:text-sky-300'
+                      : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/60 dark:hover:bg-sky-500/10'
+                  }`}
+                >
+                  <Palette className="w-3 h-3" />
+                  <span className="hidden sm:inline">Theme</span>
+                </button>
+
+                {themeOpen && (
+                  <div className="absolute right-0 top-8 z-40 w-[260px] rounded-xl border border-zinc-200 dark:border-sky-500/25 bg-white dark:bg-[#0B1424] shadow-xl p-3 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-zinc-900 dark:text-sky-100">
+                        Chat Theme & Wallpaper
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setThemeOpen(false)}
+                        className="p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-5 gap-1.5">
+                      {CHAT_THEME_PRESETS.map((preset) => (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          title={preset.label}
+                          onClick={() => updateTheme({ ...chatTheme, id: preset.id })}
+                          className={`h-8 rounded-lg bg-gradient-to-br ${preset.swatch} border-2 transition-transform ${
+                            chatTheme.id === preset.id
+                              ? 'border-white scale-105 shadow-md'
+                              : 'border-transparent opacity-80 hover:opacity-100'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <div className="space-y-2 pt-2 border-t border-zinc-200/70 dark:border-sky-500/15">
+                      <input
+                        ref={wallpaperInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={handleWallpaperUpload}
+                        className="hidden"
+                      />
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => wallpaperInputRef.current?.click()}
+                          className="flex-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-[11px] font-medium"
+                        >
+                          {chatTheme.wallpaperDataUrl ? 'Change Photo' : 'Set Wallpaper'}
+                        </button>
+                        {chatTheme.wallpaperDataUrl && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              updateTheme({ ...chatTheme, wallpaperDataUrl: undefined })
+                            }
+                            className="px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-zinc-700 text-[11px] text-zinc-600 dark:text-zinc-300"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                      {chatTheme.wallpaperDataUrl && (
+                        <label className="block space-y-1">
+                          <div className="flex justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
+                            <span>Wallpaper Darkness</span>
+                            <span>{Math.round(chatTheme.wallpaperOpacity * 100)}%</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={8}
+                            max={50}
+                            value={Math.round(chatTheme.wallpaperOpacity * 100)}
+                            onChange={(e) =>
+                              updateTheme({
+                                ...chatTheme,
+                                wallpaperOpacity: Number(e.target.value) / 100,
+                              })
+                            }
+                            className="w-full accent-sky-500"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="flex items-center gap-2.5 shrink-0">
-                {hasMediaInChat && onDeleteAllMediaInChat && (
-                  <button
-                    type="button"
-                    onClick={onDeleteAllMediaInChat}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                    <span>Delete Photos/Videos</span>
-                  </button>
-                )}
+              {hasMediaInChat && onDeleteAllMediaInChat && (
+                <button
+                  type="button"
+                  onClick={onDeleteAllMediaInChat}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 dark:text-zinc-300 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-500/10 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span className="hidden sm:inline">Delete Media</span>
+                </button>
+              )}
 
                 {confirmChatAction === 'delete' && onDeleteActiveChat ? (
                   <div className="flex items-center gap-1.5">
@@ -704,8 +1010,35 @@ export function ChatView({
                 )}
               </div>
             </div>
-          </div>
-        )}
+
+          {searchOpen && (
+            <div className="max-w-3xl mx-auto flex items-center gap-2 pt-1">
+              <div className="relative flex-1">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Purani chat me keyword dhoondein..."
+                  className="w-full pl-8 pr-8 py-1.5 rounded-lg text-xs bg-zinc-100/90 dark:bg-[#0D1726] border border-zinc-200 dark:border-sky-500/25 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-sky-500"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <span className="text-[11px] font-mono text-zinc-500 dark:text-sky-300/80 whitespace-nowrap">
+                {visibleMessages.length} found
+              </span>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Scrollable Message Viewport */}
       <div className="flex-1 overflow-y-auto px-4 sm:px-6">
@@ -816,8 +1149,23 @@ export function ChatView({
               </div>
             </div>
           ) : (
-            <div className="space-y-8">
-              {messages.map((msg) => {
+            <div className="relative z-10 space-y-8">
+              {visibleMessages.length === 0 && (
+                <div className="text-center py-10 text-xs text-zinc-500 dark:text-zinc-400 space-y-2">
+                  <p>Koi matching message nahi mila.</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setShowPinnedOnly(false);
+                    }}
+                    className="px-3 py-1 rounded-lg bg-sky-600/15 text-sky-600 dark:text-sky-300 font-medium"
+                  >
+                    Filters Reset Karein
+                  </button>
+                </div>
+              )}
+              {visibleMessages.map((msg) => {
                 const isUser = msg.role === 'user';
                 const emotionMeta = !isUser
                   ? detectEmotionFromText(msg.content)
@@ -843,10 +1191,16 @@ export function ChatView({
                     <div
                       className={`min-w-0 ${
                         isUser
-                          ? 'max-w-[85%] sm:max-w-[75%] bg-zinc-200/75 dark:bg-[#0D1726]/90 border border-zinc-300/50 dark:border-sky-500/25 text-zinc-900 dark:text-zinc-100 px-4 py-3 rounded-2xl rounded-tr-sm'
+                          ? `max-w-[85%] sm:max-w-[75%] border px-4 py-3 rounded-2xl rounded-tr-sm ${activeThemePreset.userBubbleClass}`
                           : 'flex-1 max-w-full'
-                      }`}
+                      } ${msg.pinned ? 'ring-1 ring-amber-500/45' : ''}`}
                     >
+                      {msg.pinned && (
+                        <div className="flex items-center gap-1 text-[10px] font-medium text-amber-600 dark:text-amber-300 mb-1">
+                          <Pin className="w-2.5 h-2.5" />
+                          <span>Pinned</span>
+                        </div>
+                      )}
                       {!isUser && emotionMeta && emotionMeta.id !== 'calm' && !msg.isStreaming && (
                         <div className="mb-1.5">
                           <span
@@ -1304,6 +1658,23 @@ export function ChatView({
                                 </button>
                               </>
                             )}
+                          {onToggleMessagePin && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <button
+                                type="button"
+                                onClick={() => onToggleMessagePin(msg.id)}
+                                className={`inline-flex items-center gap-1 transition-colors ${
+                                  msg.pinned
+                                    ? 'text-amber-600 dark:text-amber-300 font-medium'
+                                    : 'hover:text-zinc-700 dark:hover:text-zinc-200'
+                                }`}
+                              >
+                                <Pin className="w-3.5 h-3.5" />
+                                <span>{msg.pinned ? 'Unpin' : 'Pin'}</span>
+                              </button>
+                            </>
+                          )}
                           {onDeleteMessage && (
                             <>
                               <span aria-hidden="true">·</span>
@@ -1316,6 +1687,27 @@ export function ChatView({
                                 <span>Delete</span>
                               </button>
                             </>
+                          )}
+                          {onToggleMessageReaction && (
+                            <div className="w-full flex flex-wrap items-center gap-1 pt-1">
+                              {QUICK_REACTIONS.map((emoji) => {
+                                const active = msg.reactions?.includes(emoji);
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => onToggleMessageReaction(msg.id, emoji)}
+                                    className={`px-1.5 py-0.5 rounded-full text-xs border transition-all ${
+                                      active
+                                        ? 'bg-sky-500/20 border-sky-500/50 scale-105'
+                                        : 'bg-zinc-100/70 dark:bg-zinc-800/60 border-transparent opacity-60 hover:opacity-100 hover:border-sky-500/30'
+                                    }`}
+                                  >
+                                    {emoji}
+                                  </button>
+                                );
+                              })}
+                            </div>
                           )}
                         </div>
                       )}
@@ -1560,6 +1952,89 @@ export function ChatView({
                 >
                   <Paperclip className="w-4 h-4" />
                 </button>
+
+                <div ref={emojiPickerRef} className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setEmojiOpen((v) => !v)}
+                    title="Emoji bhejein"
+                    aria-label="Open emoji picker"
+                    className={`p-2 rounded-lg transition-colors ${
+                      emojiOpen
+                        ? 'bg-sky-600/15 text-sky-600 dark:text-sky-300'
+                        : 'text-zinc-500 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800'
+                    }`}
+                  >
+                    <Smile className="w-4 h-4" />
+                  </button>
+
+                  {emojiOpen && (
+                    <div className="absolute bottom-11 left-0 z-40 w-[280px] sm:w-[300px] rounded-2xl border border-zinc-200 dark:border-sky-500/25 bg-white dark:bg-[#0B1424] shadow-xl p-2.5 space-y-2">
+                      <div className="flex items-center justify-between gap-1 border-b border-zinc-200/70 dark:border-sky-500/15 pb-1.5">
+                        <div className="flex items-center gap-1">
+                          {EMOJI_CATEGORIES.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setEmojiTab(cat.id)}
+                              className={`px-2 py-1 rounded-md text-[11px] font-medium transition-colors ${
+                                emojiTab === cat.id
+                                  ? 'bg-sky-600 text-white'
+                                  : 'text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-sky-500/10'
+                              }`}
+                            >
+                              {cat.label}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setEmojiOpen(false)}
+                          aria-label="Close emoji picker"
+                          className="p-1 rounded-md text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+
+                      {recentEmojis.length > 0 && (
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-medium uppercase tracking-wider text-zinc-400 px-1">
+                            Recent
+                          </div>
+                          <div className="grid grid-cols-8 gap-0.5">
+                            {recentEmojis.slice(0, 8).map((emoji) => (
+                              <button
+                                key={`rec_${emoji}`}
+                                type="button"
+                                onClick={() => handleInsertEmoji(emoji)}
+                                className="h-8 w-8 flex items-center justify-center rounded-lg text-lg hover:bg-zinc-100 dark:hover:bg-sky-500/15 transition-colors"
+                              >
+                                {emoji}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-8 gap-0.5 max-h-[144px] overflow-y-auto">
+                        {(
+                          EMOJI_CATEGORIES.find((c) => c.id === emojiTab) ||
+                          EMOJI_CATEGORIES[0]
+                        ).emojis.map((emoji, idx) => (
+                          <button
+                            key={`${emojiTab}_${idx}_${emoji}`}
+                            type="button"
+                            onClick={() => handleInsertEmoji(emoji)}
+                            className="h-8 w-8 flex items-center justify-center rounded-lg text-lg hover:bg-zinc-100 dark:hover:bg-sky-500/15 transition-colors"
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
 
                 <button
                   type="button"

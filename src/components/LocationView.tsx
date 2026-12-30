@@ -1,16 +1,29 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Activity,
+  Car,
   Compass,
   LocateFixed,
   MapPin,
+  MessageCircle,
   MessageSquare,
+  Navigation,
+  Phone,
   Radio,
   RefreshCw,
   Share2,
   ShieldAlert,
+  Trash2,
 } from 'lucide-react';
 import { LocationCard } from './LocationCard';
+import { LocationTimelinePanel } from './LocationTimelinePanel';
+import { haversineMeters } from '../lib/locationTimeline';
+import {
+  bearingDegrees,
+  loadParkingSpot,
+  saveParkingSpot,
+  type ParkingSpot,
+} from '../lib/itemFinder';
 import type {
   BrowserPermissionState,
   LocationSnapshot,
@@ -31,6 +44,7 @@ interface LocationViewProps {
   onSearchNearby: (category: string) => void;
   onShareLocation: () => void;
   onAskJarvisHere: () => void;
+  onAskTimeline?: (prompt: string) => void;
   onOpenPermissions: () => void;
 }
 
@@ -58,10 +72,45 @@ export function LocationView({
   onSearchNearby,
   onShareLocation,
   onAskJarvisHere,
+  onAskTimeline,
   onOpenPermissions,
 }: LocationViewProps) {
   const isPolicyDenied = geolocationPolicyLevel === 'deny';
   const autoLocatedRef = useRef(false);
+  const [parkingSpot, setParkingSpot] = useState<ParkingSpot | null>(() => loadParkingSpot());
+  const [parkingNote, setParkingNote] = useState('');
+
+  const handleSaveParking = () => {
+    if (!location) {
+      onRefreshLocation();
+      return;
+    }
+    const spot: ParkingSpot = {
+      lat: location.lat,
+      lng: location.lng,
+      note: parkingNote.trim() || 'Parked here',
+      label: location.shortLabel,
+      googleMapsUrl: `https://www.google.com/maps/dir/?api=1&destination=${location.lat},${location.lng}&travelmode=walking`,
+      savedAt: Date.now(),
+    };
+    saveParkingSpot(spot);
+    setParkingSpot(spot);
+    setParkingNote('');
+  };
+
+  const handleClearParking = () => {
+    saveParkingSpot(null);
+    setParkingSpot(null);
+  };
+
+  const parkingDistance =
+    parkingSpot && location
+      ? Math.round(haversineMeters(location.lat, location.lng, parkingSpot.lat, parkingSpot.lng))
+      : null;
+  const parkingBearing =
+    parkingSpot && location
+      ? Math.round(bearingDegrees(location.lat, location.lng, parkingSpot.lat, parkingSpot.lng))
+      : null;
 
   useEffect(() => {
     if (
@@ -309,6 +358,139 @@ export function LocationView({
             </div>
           )}
         </div>
+
+        {/* Smart Parking Spot Saver */}
+        <div className="p-4 rounded-xl border border-zinc-200 dark:border-sky-500/20 bg-white dark:bg-[#09101B]/90 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-display font-semibold text-zinc-900 dark:text-sky-100">
+              <Car className="w-4 h-4 text-sky-500" />
+              <span>Smart Parking Spot Saver (&ldquo;Meri Gaadi Kahan Hai?&rdquo;)</span>
+            </div>
+            {parkingSpot && (
+              <button
+                type="button"
+                onClick={handleClearParking}
+                className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-red-500"
+              >
+                <Trash2 className="w-3 h-3" />
+                <span>Clear</span>
+              </button>
+            )}
+          </div>
+
+          {parkingSpot ? (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 rounded-lg bg-sky-500/10 border border-sky-500/25">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-full bg-sky-600/20 border border-sky-500/40 flex items-center justify-center shrink-0">
+                  <Navigation
+                    className="w-5 h-5 text-sky-500 transition-transform"
+                    style={{ transform: `rotate(${parkingBearing ?? 0}deg)` }}
+                  />
+                </div>
+                <div className="min-w-0 text-xs">
+                  <div className="font-semibold text-zinc-900 dark:text-sky-100 truncate">
+                    {parkingSpot.note} · {parkingSpot.label}
+                  </div>
+                  <div className="text-[11px] text-zinc-600 dark:text-sky-300/80">
+                    {parkingDistance !== null
+                      ? parkingDistance >= 1000
+                        ? `${(parkingDistance / 1000).toFixed(2)} km door`
+                        : `${parkingDistance} meter door`
+                      : 'Distance detect ho raha hai...'}
+                    {' · '}
+                    {new Date(parkingSpot.savedAt).toLocaleTimeString('en-IN', {
+                      hour: 'numeric',
+                      minute: '2-digit',
+                    })}
+                  </div>
+                </div>
+              </div>
+              <a
+                href={parkingSpot.googleMapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium whitespace-nowrap"
+              >
+                <Navigation className="w-3.5 h-3.5" />
+                <span>Walk to Vehicle</span>
+              </a>
+            </div>
+          ) : (
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={parkingNote}
+                onChange={(e) => setParkingNote(e.target.value)}
+                placeholder="Note (e.g. Pillar B2, Market Gate)"
+                className="flex-1 px-3 py-2 rounded-lg text-xs bg-zinc-50 dark:bg-[#060C16] border border-zinc-200 dark:border-sky-500/20 text-zinc-900 dark:text-zinc-100"
+              />
+              <button
+                type="button"
+                onClick={handleSaveParking}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-medium whitespace-nowrap"
+              >
+                <Car className="w-3.5 h-3.5" />
+                <span>Save Parking Spot</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* One-Tap Emergency SOS Alert */}
+        <div className="p-4 rounded-xl border border-rose-300 dark:border-rose-500/35 bg-rose-50/80 dark:bg-rose-950/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-2.5">
+            <ShieldAlert className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+            <div>
+              <h3 className="text-xs font-display font-semibold text-rose-800 dark:text-rose-200">
+                One-Tap Emergency SOS
+              </h3>
+              <p className="text-[11px] text-rose-700/90 dark:text-rose-300/80">
+                Turant apni live GPS location WhatsApp/SMS se family ko bhejein ya 112 dial karein.
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <a
+              href={`https://wa.me/?text=${encodeURIComponent(
+                `EMERGENCY SOS! Mujhe madad chahiye (Rehan - 8738647315). Meri live location: ${
+                  location?.googleMapsUrl || 'Location detect ho rahi hai'
+                }`
+              )}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>WhatsApp SOS</span>
+            </a>
+            <a
+              href={`sms:?body=${encodeURIComponent(
+                `EMERGENCY SOS! Rehan (8738647315) ko madad chahiye. Location: ${
+                  location?.googleMapsUrl || 'GPS unavailable'
+                }`
+              )}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>SMS SOS</span>
+            </a>
+            <a
+              href="tel:112"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-500/50 text-rose-700 dark:text-rose-200 hover:bg-rose-500/15 text-xs font-semibold"
+            >
+              <Phone className="w-3.5 h-3.5" />
+              <span>Call 112</span>
+            </a>
+          </div>
+        </div>
+
+        {/* Location Timeline Memory */}
+        <LocationTimelinePanel
+          currentLocation={location}
+          isLocating={isLocating}
+          onRefreshLocation={onRefreshLocation}
+          onAskTimeline={onAskTimeline}
+        />
       </div>
     </div>
   );

@@ -8,8 +8,10 @@ import {
   CloudRain,
   CloudUpload,
   CloudDownload,
+  Download,
   ExternalLink,
   Flashlight,
+  HardDrive,
   HeartHandshake,
   LogIn,
   LogOut,
@@ -27,14 +29,26 @@ import {
   Smartphone,
   Sparkles,
   Sun,
+  Sunrise,
   Timer,
   Trash2,
+  Upload,
   Volume2,
   VolumeX,
   Vibrate,
   Wind,
 } from 'lucide-react';
 import { apiFetch } from '../lib/apiBase';
+import {
+  downloadFullBackupJson,
+  getLastBackupMeta,
+  isAutoBackupEnabled,
+  restoreFromBackupJsonText,
+  restoreFromRollingSnapshot,
+  saveRollingLocalSnapshot,
+  setAutoBackupEnabled,
+  type BackupMeta,
+} from '../lib/backupManager';
 import type { SystemSettingsSection } from '../lib/deviceBridge';
 import { VoiceLockSection } from './VoiceLockSection';
 import type {
@@ -43,6 +57,7 @@ import type {
   DeviceNotificationItem,
   DeviceSystemState,
   LocationSnapshot,
+  TaskItem,
   TimerItem,
   UserProfile,
 } from '../types/assistant';
@@ -97,6 +112,12 @@ interface HubViewProps {
   onSpeakText: (text: string) => void;
   onRequestLocation: () => void;
   onPlayFocusMusic?: () => void;
+  tasks?: TaskItem[];
+  pendingBillsCount?: number;
+  pendingBillsAmount?: number;
+  activeSitesCount?: number;
+  autoCloudSync?: boolean;
+  onToggleAutoCloudSync?: (enabled: boolean) => void;
 }
 
 const TOPICS = [
@@ -161,8 +182,18 @@ export function HubView({
   onSpeakText,
   onRequestLocation,
   onPlayFocusMusic,
+  tasks = [],
+  pendingBillsCount = 0,
+  pendingBillsAmount = 0,
+  activeSitesCount = 0,
+  autoCloudSync = false,
+  onToggleAutoCloudSync,
 }: HubViewProps) {
   const [subTab, setSubTab] = useState<HubSubTab>(preferredSubTab || 'briefing');
+  const [autoBackupOn, setAutoBackupOn] = useState<boolean>(isAutoBackupEnabled);
+  const [backupMeta, setBackupMeta] = useState<BackupMeta | null>(getLastBackupMeta);
+  const [backupStatus, setBackupStatus] = useState<string | null>(null);
+  const restoreInputRef = React.useRef<HTMLInputElement | null>(null);
 
   // 4-7-8 Breathing Focus Companion state (#7)
   const [breathActive, setBreathActive] = useState(false);
@@ -314,6 +345,90 @@ export function HubView({
         {/* ================= BRIEFING SUB-TAB ================= */}
         {subTab === 'briefing' && (
           <div className="space-y-4">
+            {/* Daily Morning Briefing Summary Card */}
+            {(() => {
+              const pendingTasks = tasks.filter((t) => !t.completed);
+              const hour = new Date().getHours();
+              const greeting =
+                hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
+              const ownerName = profile.userName || 'Rehan';
+              const weatherLine = briefing?.weather
+                ? `${briefing.weather.city} me ${briefing.weather.tempC}°C (${briefing.weather.condition})`
+                : 'Weather load ho raha hai';
+              const spokenBriefing = `${greeting} ${ownerName}! Aaj ${new Date().toLocaleDateString(
+                'en-IN',
+                { weekday: 'long', day: 'numeric', month: 'long' }
+              )} hai. ${weatherLine}. Aapke ${pendingTasks.length} pending tasks hain${
+                pendingBillsCount > 0
+                  ? `, ${pendingBillsCount} pending bills kul ₹${pendingBillsAmount.toLocaleString(
+                      'en-IN'
+                    )}`
+                  : ', koi pending bill nahi hai'
+              }, aur Rehan Interiors ki ${activeSitesCount} active sites chal rahi hain.${
+                briefing?.headlines?.[0]?.title
+                  ? ` Top news: ${briefing.headlines[0].title}.`
+                  : ''
+              }`;
+              return (
+                <div className="p-4 rounded-xl bg-gradient-to-br from-sky-500/10 via-white to-amber-500/10 dark:from-sky-900/30 dark:via-[#09101B] dark:to-amber-900/15 border border-sky-500/30 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Sunrise className="w-5 h-5 text-amber-500" />
+                      <div>
+                        <h2 className="text-sm font-display font-bold text-zinc-900 dark:text-sky-100">
+                          {greeting}, {ownerName} · Daily Morning Briefing
+                        </h2>
+                        <p className="text-[11px] text-zinc-500 dark:text-zinc-400">
+                          {new Date().toLocaleDateString('en-IN', {
+                            weekday: 'long',
+                            day: 'numeric',
+                            month: 'long',
+                            year: 'numeric',
+                          })}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onSpeakText(spokenBriefing)}
+                      className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-semibold flex items-center gap-1.5 shadow-xs"
+                    >
+                      <Volume2 className="w-3.5 h-3.5" />
+                      Subah ki Briefing Sunao
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs">
+                    <div className="p-2.5 rounded-lg bg-white/80 dark:bg-[#060B14]/80 border border-zinc-200/80 dark:border-sky-500/15">
+                      <p className="text-[10px] uppercase tracking-wider text-zinc-500">Weather</p>
+                      <p className="font-bold text-zinc-900 dark:text-sky-100 mt-0.5 truncate">
+                        {briefing?.weather
+                          ? `${briefing.weather.tempC}°C · ${briefing.weather.condition}`
+                          : 'Tap Refresh'}
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white/80 dark:bg-[#060B14]/80 border border-zinc-200/80 dark:border-sky-500/15">
+                      <p className="text-[10px] uppercase tracking-wider text-zinc-500">Pending Tasks</p>
+                      <p className="font-bold text-zinc-900 dark:text-sky-100 mt-0.5 tabular-nums">
+                        {pendingTasks.length} baaki
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white/80 dark:bg-[#060B14]/80 border border-zinc-200/80 dark:border-sky-500/15">
+                      <p className="text-[10px] uppercase tracking-wider text-zinc-500">Due Bills</p>
+                      <p className="font-bold text-amber-600 dark:text-amber-300 mt-0.5 tabular-nums">
+                        {pendingBillsCount} (₹{pendingBillsAmount.toLocaleString('en-IN')})
+                      </p>
+                    </div>
+                    <div className="p-2.5 rounded-lg bg-white/80 dark:bg-[#060B14]/80 border border-zinc-200/80 dark:border-sky-500/15">
+                      <p className="text-[10px] uppercase tracking-wider text-zinc-500">Active Sites</p>
+                      <p className="font-bold text-emerald-600 dark:text-emerald-300 mt-0.5 tabular-nums">
+                        {activeSitesCount} sites
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
             <div className="p-4 rounded-xl bg-white dark:bg-[#09101B] border border-zinc-200 dark:border-sky-500/20 space-y-3">
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -1345,6 +1460,150 @@ export function HubView({
                   {cloudSyncMessage}
                 </p>
               )}
+
+              {onToggleAutoCloudSync && cloudUserEmail && (
+                <label className="flex items-center justify-between gap-2 pt-2 border-t border-zinc-200 dark:border-sky-500/15 text-xs text-zinc-700 dark:text-sky-200 cursor-pointer">
+                  <span>Auto Cloud Sync (data badalne par)</span>
+                  <input
+                    type="checkbox"
+                    checked={autoCloudSync}
+                    onChange={(e) => onToggleAutoCloudSync(e.target.checked)}
+                    className="accent-sky-500 w-4 h-4"
+                  />
+                </label>
+              )}
+            </div>
+
+            {/* Full Local Auto-Backup & JSON Restore */}
+            <div className="lg:col-span-2 p-4 rounded-xl bg-white dark:bg-[#09101B] border border-emerald-500/25 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-sm font-display font-semibold text-zinc-900 dark:text-sky-100 flex items-center gap-2">
+                    <HardDrive className="w-4 h-4 text-emerald-500" />
+                    Auto-Backup &amp; Full JSON Restore (Rehan)
+                  </h2>
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400">
+                    Contractor sites, hazri, Udhaar Khata, health logs, room layouts, tasks, hisab aur chats — sab ka 1-tap full backup &amp; restore.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-medium text-zinc-700 dark:text-sky-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={autoBackupOn}
+                    onChange={(e) => {
+                      const next = e.target.checked;
+                      setAutoBackupOn(next);
+                      setAutoBackupEnabled(next);
+                      if (next) {
+                        const m = saveRollingLocalSnapshot();
+                        if (m) setBackupMeta(m);
+                      }
+                      setBackupStatus(next ? 'Auto-backup ON ho gaya.' : 'Auto-backup paused.');
+                    }}
+                    className="accent-emerald-500 w-4 h-4"
+                  />
+                  Auto Snapshot ON
+                </label>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m = downloadFullBackupJson();
+                    setBackupMeta(m);
+                    setBackupStatus(
+                      `Backup JSON download ho gaya (${m.keyCount} items, ${Math.round(
+                        m.sizeBytes / 1024
+                      )} KB).`
+                    );
+                  }}
+                  className="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Download Full Backup (.json)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => restoreInputRef.current?.click()}
+                  className="px-3.5 py-2 rounded-lg border border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-200 text-xs font-semibold flex items-center gap-1.5"
+                >
+                  <Upload className="w-3.5 h-3.5" />
+                  Restore from JSON File
+                </button>
+                <input
+                  ref={restoreInputRef}
+                  type="file"
+                  accept="application/json,.json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = () => {
+                      const txt = typeof reader.result === 'string' ? reader.result : '';
+                      const res = restoreFromBackupJsonText(txt);
+                      if (res.ok) {
+                        setBackupStatus(
+                          `Restored ${res.restoredKeys} items! Page reload karke naya data dekhein.`
+                        );
+                        window.setTimeout(() => window.location.reload(), 1200);
+                      } else {
+                        setBackupStatus(`Restore failed: ${res.error}`);
+                      }
+                    };
+                    reader.readAsText(file);
+                    e.target.value = '';
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m = saveRollingLocalSnapshot();
+                    if (m) {
+                      setBackupMeta(m);
+                      setBackupStatus(`Quick snapshot save ho gaya (${m.keyCount} items).`);
+                    } else {
+                      setBackupStatus('Snapshot save karne me dikkat aayi.');
+                    }
+                  }}
+                  className="px-3 py-2 rounded-lg border border-zinc-300 dark:border-sky-500/25 text-zinc-700 dark:text-sky-200 text-xs font-medium"
+                >
+                  Save Snapshot Now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const res = restoreFromRollingSnapshot();
+                    if (res.ok) {
+                      setBackupStatus(
+                        `Last snapshot se ${res.restoredKeys} items restore ho gaye! Reloading...`
+                      );
+                      window.setTimeout(() => window.location.reload(), 1200);
+                    } else {
+                      setBackupStatus(res.error || 'No snapshot found.');
+                    }
+                  }}
+                  className="px-3 py-2 rounded-lg border border-amber-500/35 text-amber-700 dark:text-amber-300 text-xs font-medium"
+                >
+                  Restore Last Snapshot
+                </button>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span>
+                  {backupMeta
+                    ? `Last backup: ${new Date(backupMeta.lastBackupAt).toLocaleString('en-IN')} · ${
+                        backupMeta.keyCount
+                      } keys (${Math.round(backupMeta.sizeBytes / 1024)} KB)`
+                    : 'Abhi koi local backup save nahi hua hai.'}
+                </span>
+                {backupStatus && (
+                  <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                    {backupStatus}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )}

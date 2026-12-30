@@ -211,6 +211,52 @@ export const PWAInstallButton: React.FC<{ compact?: boolean }> = ({
   );
 };
 
+export const OfflineReadyPill: React.FC = () => {
+  const [isOnline, setIsOnline] = useState(
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [swReady, setSwReady] = useState(false);
+
+  useEffect(() => {
+    const on = () => setIsOnline(true);
+    const off = () => setIsOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then(() => setSwReady(true))
+        .catch(() => {});
+    }
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium border ${
+        isOnline
+          ? swReady
+            ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : 'border-sky-500/30 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+          : 'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-300'
+      }`}
+    >
+      <span
+        className={`w-1.5 h-1.5 rounded-full ${
+          isOnline ? (swReady ? 'bg-emerald-500' : 'bg-sky-500') : 'bg-amber-500 animate-pulse'
+        }`}
+      />
+      {isOnline
+        ? swReady
+          ? 'Offline Ready'
+          : 'Online'
+        : 'Offline Mode Active'}
+    </span>
+  );
+};
+
 export const OfflineIndicator: React.FC = () => {
   const [isOnline, setIsOnline] = useState(
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -259,7 +305,7 @@ export const OfflineIndicator: React.FC = () => {
       <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-medium text-white shadow-md">
         <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin" />
         <span>
-          Online · Syncing {queuedCount} offline site command{queuedCount === 1 ? '' : 's'}...
+          Online · Syncing {queuedCount} offline command{queuedCount === 1 ? '' : 's'}...
         </span>
       </div>
     );
@@ -269,10 +315,10 @@ export const OfflineIndicator: React.FC = () => {
     <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-medium text-white shadow-md">
       <WifiOff className="w-3.5 h-3.5 shrink-0" />
       <span>
-        Basement / Offline Mode
+        Offline Mode
         {queuedCount > 0
           ? ` · ${queuedCount} queued (auto-sync on network)`
-          : ' · Cached sites, hazri & local tools ready'}
+          : ' · Voice Lock, Hisab, Tasks, Notes & Tools ready'}
       </span>
     </div>
   );

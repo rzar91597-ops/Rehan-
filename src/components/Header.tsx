@@ -1,5 +1,16 @@
-import React from 'react';
-import { BellOff, Menu, Mic, Plus } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  BellOff,
+  ChevronDown,
+  Loader2,
+  Lock,
+  LogOut,
+  Mail,
+  Menu,
+  Mic,
+  Plus,
+  RefreshCw,
+} from 'lucide-react';
 import type { ViewMode } from '../types/assistant';
 import { PWAInstallButton } from './PWAStatus';
 
@@ -9,6 +20,16 @@ interface HeaderProps {
   onOpenMobileSidebar: () => void;
   onDemandMode?: boolean;
   onToggleOnDemandMode?: () => void;
+  isLockEnabled?: boolean;
+  onLockNow?: () => void;
+  gmailEmail?: string | null;
+  gmailDisplayName?: string | null;
+  gmailWorkspaceConnected?: boolean;
+  gmailBusy?: boolean;
+  onGmailLogin?: () => void;
+  onGmailLogout?: () => void;
+  onOpenGoogleView?: () => void;
+  onSyncGmailAndCloud?: () => void;
 }
 
 interface BottomNavTabsProps {
@@ -21,15 +42,77 @@ interface BottomNavTabsProps {
 const JARVIS_LOGO_SRC =
   '/assets/aistudio/file_00000000360c9211a8480525559cfe49__1__decfccab.png';
 
+function GoogleGIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className={className}
+      aria-hidden="true"
+    >
+      <path
+        fill="#EA4335"
+        d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 6.7 2.4 2.4 6.7 2.4 12s4.3 9.6 9.6 9.6c5.5 0 9.2-3.9 9.2-9.4 0-.6-.1-1.1-.2-1.6H12z"
+      />
+      <path
+        fill="#34A853"
+        d="M3.5 7.4l3.2 2.3C7.6 7.9 9.6 6.5 12 6.5c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.3 14.6 2.4 12 2.4 8.3 2.4 5.1 4.5 3.5 7.4z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M12 21.6c2.6 0 4.8-.9 6.4-2.3l-3-2.4c-.8.6-1.9 1-3.4 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5c1.6 3.1 4.8 5.3 8.8 5.3z"
+      />
+      <path
+        fill="#4285F4"
+        d="M21.2 12.2c0-.6-.1-1.2-.2-1.7H12v3.9h5.5c-.3 1.2-1 2.2-2.1 2.9l3 2.4c1.8-1.6 2.8-4 2.8-7.5z"
+      />
+    </svg>
+  );
+}
+
 export function Header({
   contextTitle,
   onNewChat,
   onOpenMobileSidebar,
   onDemandMode = true,
   onToggleOnDemandMode,
+  isLockEnabled = false,
+  onLockNow,
+  gmailEmail,
+  gmailDisplayName,
+  gmailWorkspaceConnected = false,
+  gmailBusy = false,
+  onGmailLogin,
+  onGmailLogout,
+  onOpenGoogleView,
+  onSyncGmailAndCloud,
 }: HeaderProps) {
+  const [gmailMenuOpen, setGmailMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!gmailMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setGmailMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setGmailMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [gmailMenuOpen]);
+
+  const shortGmailLabel = gmailEmail
+    ? gmailDisplayName?.trim() || gmailEmail.split('@')[0]
+    : '';
+
   return (
-    <header className="h-12 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-3 shrink-0">
+    <header className="h-12 px-4 sm:px-6 border-b border-zinc-200 dark:border-sky-500/20 bg-white/85 dark:bg-[#060B14]/90 backdrop-blur-md flex items-center justify-between gap-3 shrink-0 relative z-30">
       {/* Context title / Mobile menu */}
       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
         <button
@@ -55,6 +138,114 @@ export function Header({
       {/* Primary Actions */}
       <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
         <PWAInstallButton compact />
+
+        {onGmailLogin && (
+          <div className="relative" ref={menuRef}>
+            {gmailEmail ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setGmailMenuOpen((prev) => !prev)}
+                  title={`Gmail: ${gmailEmail}`}
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/15 text-xs font-medium text-emerald-800 dark:text-emerald-200 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <GoogleGIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden sm:inline max-w-[115px] truncate">
+                    {shortGmailLabel}
+                  </span>
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 shrink-0" />
+                  <ChevronDown className="w-3 h-3 opacity-70 shrink-0" />
+                </button>
+
+                {gmailMenuOpen && (
+                  <div className="absolute right-0 mt-1.5 w-64 rounded-xl border border-zinc-200 dark:border-sky-500/30 bg-white dark:bg-[#0B1220] shadow-xl p-2 z-50">
+                    <div className="px-2.5 py-2 border-b border-zinc-100 dark:border-sky-500/20 mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <GoogleGIcon className="w-4 h-4 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-xs font-semibold text-zinc-900 dark:text-sky-100 truncate">
+                            {gmailDisplayName || 'Gmail Connected'}
+                          </div>
+                          <div className="text-[11px] text-zinc-500 dark:text-zinc-400 truncate">
+                            {gmailEmail}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-1.5 text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+                        {gmailWorkspaceConnected
+                          ? 'Gmail + Workspace + Cloud Sync active'
+                          : 'Gmail Cloud Account active'}
+                      </div>
+                    </div>
+
+                    {onOpenGoogleView && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGmailMenuOpen(false);
+                          onOpenGoogleView();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-zinc-700 dark:text-sky-100 hover:bg-zinc-100 dark:hover:bg-sky-500/15 transition-colors text-left"
+                      >
+                        <Mail className="w-3.5 h-3.5 text-sky-500 shrink-0" />
+                        <span>Open Gmail & Workspace</span>
+                      </button>
+                    )}
+
+                    {onSyncGmailAndCloud && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGmailMenuOpen(false);
+                          onSyncGmailAndCloud();
+                        }}
+                        disabled={gmailBusy}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-zinc-700 dark:text-sky-100 hover:bg-zinc-100 dark:hover:bg-sky-500/15 transition-colors text-left disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 text-emerald-500 shrink-0 ${
+                            gmailBusy ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>Sync Gmail & Cloud</span>
+                      </button>
+                    )}
+
+                    {onGmailLogout && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGmailMenuOpen(false);
+                          onGmailLogout();
+                        }}
+                        className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-500/15 transition-colors text-left mt-0.5"
+                      >
+                        <LogOut className="w-3.5 h-3.5 shrink-0" />
+                        <span>Sign out Gmail</span>
+                      </button>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={onGmailLogin}
+                disabled={gmailBusy}
+                title="Gmail se login karein"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-zinc-300 dark:border-sky-400/40 bg-white hover:bg-zinc-50 dark:bg-[#0D1624] dark:hover:bg-sky-500/15 text-xs font-medium text-zinc-800 dark:text-sky-100 transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 shadow-xs"
+              >
+                {gmailBusy ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-500 shrink-0" />
+                ) : (
+                  <GoogleGIcon className="w-3.5 h-3.5 shrink-0" />
+                )}
+                <span>Gmail Login</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {onToggleOnDemandMode && (
           <button
             type="button"
@@ -76,6 +267,17 @@ export function Header({
               <Mic className="w-3.5 h-3.5" />
             )}
             <span>{onDemandMode ? 'Quiet' : 'Hands-Free'}</span>
+          </button>
+        )}
+        {isLockEnabled && onLockNow && (
+          <button
+            type="button"
+            onClick={onLockNow}
+            title="Lock Jarvis Now"
+            aria-label="Lock Jarvis Now"
+            className="flex items-center gap-1 px-2 py-1.5 rounded-lg border border-sky-500/35 bg-sky-500/10 hover:bg-sky-500/20 text-sky-700 dark:text-sky-200 transition-colors shrink-0"
+          >
+            <Lock className="w-3.5 h-3.5" />
           </button>
         )}
         <button

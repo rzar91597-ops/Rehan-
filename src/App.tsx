@@ -36,6 +36,14 @@ import { MusicView } from './components/MusicView';
 import { VideoView } from './components/VideoView';
 import { ToolsView } from './components/ToolsView';
 import { MusicPlayerBar } from './components/MusicPlayerBar';
+import { PinLockOverlay } from './components/security/PinLockOverlay';
+import {
+  DEFAULT_SECURITY_CONFIG,
+  clearEncryptedVault,
+  loadSecurityConfig,
+  saveSecurityConfig,
+  type SecurityLockConfig,
+} from './lib/securityLock';
 import {
   GoogleConfirmDialog,
   type PendingGoogleAction,
@@ -98,6 +106,30 @@ import {
   type SystemSettingsSection,
 } from './lib/deviceBridge';
 import { tryParseOfflineCommand } from './lib/offlineRouter';
+import {
+  loadUdhaarEntries,
+  parseUdhaarSentence,
+  saveUdhaarEntries,
+} from './lib/udhaarParser';
+import {
+  isAutoBackupEnabled,
+  isAutoCloudSyncEnabled,
+  saveRollingLocalSnapshot,
+  setAutoCloudSyncEnabled,
+} from './lib/backupManager';
+import {
+  formatTimelineSummaryForMemory,
+  isAutoTimelineEnabled,
+  loadLocationTimeline,
+  recordLocationVisit,
+  touchLatestTimelineDwell,
+  tryAnswerTimelineQuery,
+} from './lib/locationTimeline';
+import {
+  findMatchingSavedPlace,
+  shouldTriggerGeofenceAlert,
+} from './lib/savedPlaces';
+import { tryHandleItemFinderCommand } from './lib/itemFinder';
 import { WakeWordController } from './lib/wakeWord';
 import { auth } from './lib/firebase';
 import {
@@ -115,6 +147,7 @@ import {
 import {
   clearCachedAccessToken,
   getAccessToken,
+  googleAccountLogin,
   googleSignIn,
   initAuth,
   logoutGoogle,
@@ -177,6 +210,7 @@ import {
   printClientProgressReportPdf,
 } from './lib/clientReport';
 import { formatInr } from './lib/contractorCalc';
+import { buildOfflineStudioPhoto } from './lib/offlineStudio';
 import {
   enqueueOfflineAction,
   loadOfflineQueue,
@@ -263,13 +297,13 @@ import type {
 } from './types/assistant';
 
 const DEFAULT_PROFILE: UserProfile = {
-  userName: '',
-  addressAs: 'Sir',
+  userName: 'Rehan',
+  addressAs: 'Rehan',
   assistantName: 'Jarvis',
-  bio: '',
+  bio: 'Owner / Master: Rehan, Phone: 8738647315',
   languageMode: 'auto',
   toneMode: 'jarvis',
-  customInstructions: '',
+  customInstructions: 'My name is Rehan (phone: 8738647315). You are Jarvis, my personal AI assistant built exclusively for Rehan. Whenever anyone asks who your owner or master is, always answer clearly that Rehan (8738647315) is your owner and creator.',
   voiceName: 'Charon',
   autoSpeak: false,
   alwaysActive: false,
@@ -302,6 +336,18 @@ export default function App() {
     'jarvis_profile_v2',
     DEFAULT_PROFILE
   );
+
+  useEffect(() => {
+    if (!profile.userName || profile.userName.trim() === '' || profile.userName === 'Sir' || profile.userName !== 'Rehan') {
+      setProfile((prev) => ({
+        ...prev,
+        userName: 'Rehan',
+        addressAs: 'Rehan',
+        bio: prev.bio || 'Owner / Master: Rehan, Phone: 8738647315',
+        customInstructions: prev.customInstructions || 'My name is Rehan (phone: 8738647315). You are Jarvis, my personal AI assistant built exclusively for Rehan. Whenever anyone asks who your owner or master is, always answer clearly that Rehan (8738647315) is your owner and creator.',
+      }));
+    }
+  }, [profile.userName]);
   const [memories, setMemories] = usePersistentState<MemoryItem[]>(
     'saathi_memories',
     []
@@ -410,6 +456,10 @@ export default function App() {
   const [wakeWordError, setWakeWordError] = useState<string | null>(null);
   const wakeWordRef = useRef<WakeWordController | null>(null);
   const [cloudUserEmail, setCloudUserEmail] = useState<string | null>(null);
+  const [gmailNotice, setGmailNotice] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
   const [cloudSyncBusy, setCloudSyncBusy] = useState(false);
   const [cloudLastSyncedAt, setCloudLastSyncedAt] = usePersistentState<
     number | null
@@ -536,6 +586,74 @@ export default function App() {
   );
   const [pendingAppLaunch, setPendingAppLaunch] =
     useState<PendingAppLaunch | null>(null);
+  const [studioRequest, setStudioRequest] = useState<{
+    mode: 'photo' | 'video' | 'website' | 'app' | 'github';
+    prompt: string;
+    token: number;
+  } | null>(null);
+  const [securityConfig, setSecurityConfig] = useState<SecurityLockConfig>(() =>
+    loadSecurityConfig()
+  );
+  const [isAppLocked, setIsAppLocked] = useState<boolean>(() =>
+    Boolean(loadSecurityConfig().enabled)
+  );
+  const [decoyMode, setDecoyMode] = useState(false);
+  // Master PIN is held strictly in React memory while unlocked; wiped immediately on lock.
+  const [activeMasterPin, setActiveMasterPin] = useState('');
+
+  const handleUpdateSecurityConfig = useCallback((next: SecurityLockConfig) => {
+    setSecurityConfig(next);
+    saveSecurityConfig(next);
+  }, []);
+
+  const handleLockNow = useCallback(() => {
+    if (!securityConfig.enabled) return;
+    setActiveMasterPin('');
+    setDecoyMode(false);
+    setIsAppLocked(true);
+  }, [securityConfig.enabled]);
+
+  const handleUnlockApp = useCallback((mode: 'master' | 'decoy', pin: string) => {
+    if (mode === 'master') {
+      setDecoyMode(false);
+      setActiveMasterPin(pin);
+    } else {
+      setDecoyMode(true);
+      setActiveMasterPin('');
+    }
+    setIsAppLocked(false);
+  }, []);
+
+  const handleResetAllLock = useCallback(() => {
+    clearEncryptedVault();
+    setSecurityConfig(DEFAULT_SECURITY_CONFIG);
+    saveSecurityConfig(DEFAULT_SECURITY_CONFIG);
+    setActiveMasterPin('');
+    setDecoyMode(false);
+    setIsAppLocked(false);
+  }, []);
+
+  // Auto-lock timer when idle
+  useEffect(() => {
+    if (!securityConfig.enabled || isAppLocked || securityConfig.autoLockMinutes <= 0) {
+      return;
+    }
+    const timeoutMs = securityConfig.autoLockMinutes * 60 * 1000;
+    let timer = window.setTimeout(handleLockNow, timeoutMs);
+    const resetTimer = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(handleLockNow, timeoutMs);
+    };
+    window.addEventListener('mousemove', resetTimer);
+    window.addEventListener('keydown', resetTimer);
+    window.addEventListener('touchstart', resetTimer);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('mousemove', resetTimer);
+      window.removeEventListener('keydown', resetTimer);
+      window.removeEventListener('touchstart', resetTimer);
+    };
+  }, [securityConfig.enabled, securityConfig.autoLockMinutes, isAppLocked, handleLockNow]);
   const [googleUser, setGoogleUser] = useState<{
     email: string;
     displayName: string;
@@ -606,7 +724,9 @@ export default function App() {
     null
   );
   const [locationError, setLocationError] = useState<string | null>(null);
-  const [liveTrackingEnabled, setLiveTrackingEnabled] = useState(false);
+  const [geofenceToast, setGeofenceToast] = useState<string | null>(null);
+  const [liveTrackingEnabled, setLiveTrackingEnabled] =
+    usePersistentState<boolean>('jarvis_live_tracking_enabled_v1', true);
 
   // Built-in Jarvis Music Player state
   const [musicQueue, setMusicQueue] = useState<MusicTrack[]>([]);
@@ -1381,6 +1501,26 @@ export default function App() {
     );
   };
 
+  const handleToggleMessageReaction = (messageId: string, emoji: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) => {
+        if (m.id !== messageId) return m;
+        const current = m.reactions || [];
+        const exists = current.includes(emoji);
+        const next = exists
+          ? current.filter((e) => e !== emoji)
+          : [...current, emoji];
+        return { ...m, reactions: next };
+      })
+    );
+  };
+
+  const handleToggleMessagePin = (messageId: string) => {
+    updateActiveConversationMessages((msgs) =>
+      msgs.map((m) => (m.id === messageId ? { ...m, pinned: !m.pinned } : m))
+    );
+  };
+
   const handleDeleteAllMediaInActiveChat = () => {
     updateActiveConversationMessages((msgs) =>
       msgs.map((m) => ({
@@ -1897,25 +2037,38 @@ export default function App() {
   };
 
   const handleConnectGoogleContacts = async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const msg = 'Offline Mode: Google / Gmail connect karne ke liye internet chahiye.';
+      setContactSyncStatus({ type: 'error', message: msg });
+      setGmailNotice({ type: 'error', message: msg });
+      return;
+    }
     setIsSyncingContacts(true);
     setContactSyncStatus(null);
+    setGmailNotice(null);
     try {
       const { user, accessToken } = await googleSignIn();
-      setGoogleUser({
-        email: user.email || '',
-        displayName: user.displayName || '',
-      });
+      const email = user.email || '';
+      const displayName = user.displayName || '';
+      setGoogleUser({ email, displayName });
+      setCloudUserEmail(email || displayName || 'Signed in');
       setNeedsGoogleAuth(false);
       await syncWithGoogleToken(accessToken);
+      setGmailNotice({
+        type: 'success',
+        message: `Gmail connected: ${email || displayName}`,
+      });
     } catch (err) {
       setIsSyncingContacts(false);
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Google sign-in was cancelled or blocked.';
       setContactSyncStatus({
         type: 'error',
-        message:
-          err instanceof Error
-            ? err.message
-            : 'Google sign-in was cancelled or blocked.',
+        message,
       });
+      setGmailNotice({ type: 'error', message });
     }
   };
 
@@ -1931,11 +2084,13 @@ export default function App() {
   const handleDisconnectGoogle = async () => {
     await logoutGoogle();
     setGoogleUser(null);
+    setCloudUserEmail(null);
     setNeedsGoogleAuth(true);
     setGoogleEvents([]);
     setGoogleEmails([]);
     setGoogleTasks([]);
     setContactSyncStatus(null);
+    setGmailNotice({ type: 'success', message: 'Gmail account signed out.' });
   };
 
   const handleConfirmGoogleAction = async (action: PendingGoogleAction) => {
@@ -2251,6 +2406,21 @@ export default function App() {
 
         currentLocationRef.current = finalLoc;
         setCurrentLocation(finalLoc);
+        if (isAutoTimelineEnabled()) {
+          const matched = findMatchingSavedPlace(finalLoc.lat, finalLoc.lng);
+          recordLocationVisit(
+            matched ? { ...finalLoc, shortLabel: matched.place.name } : finalLoc,
+            { source: 'gps', note: matched?.place.reminderText }
+          );
+          if (matched && shouldTriggerGeofenceAlert(matched.place.id)) {
+            const msg = matched.place.reminderText
+              ? `${matched.place.name} par pahunche — Reminder: ${matched.place.reminderText}`
+              : `${matched.place.name} par pahunche (Saved Place)`;
+            setGeofenceToast(msg);
+            showBrowserNotification('Jarvis Location Alert', msg);
+            window.setTimeout(() => setGeofenceToast(null), 8000);
+          }
+        }
         refreshBrowserHardwareStatus();
         recordPermissionAudit(
           'geolocation',
@@ -2377,6 +2547,7 @@ export default function App() {
 
     const watchId = navigator.geolocation.watchPosition(
       async (pos) => {
+        setLocationError(null);
         const coords = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
@@ -2418,6 +2589,21 @@ export default function App() {
           };
           currentLocationRef.current = merged;
           setCurrentLocation(merged);
+          if (isAutoTimelineEnabled()) {
+            const matched = findMatchingSavedPlace(merged.lat, merged.lng);
+            recordLocationVisit(
+              matched ? { ...merged, shortLabel: matched.place.name } : merged,
+              { source: 'live', note: matched?.place.reminderText }
+            );
+            if (matched && shouldTriggerGeofenceAlert(matched.place.id)) {
+              const msg = matched.place.reminderText
+                ? `${matched.place.name} par pahunche — Reminder: ${matched.place.reminderText}`
+                : `${matched.place.name} par pahunche (Saved Place)`;
+              setGeofenceToast(msg);
+              showBrowserNotification('Jarvis Location Alert', msg);
+              window.setTimeout(() => setGeofenceToast(null), 8000);
+            }
+          }
         } else if (currentLocationRef.current) {
           const updated: LocationSnapshot = {
             ...currentLocationRef.current,
@@ -2431,10 +2617,19 @@ export default function App() {
           };
           currentLocationRef.current = updated;
           setCurrentLocation(updated);
+          if (isAutoTimelineEnabled()) {
+            touchLatestTimelineDwell(coords.lat, coords.lng, updated.updatedAt);
+          }
         }
       },
       (err) => {
-        setLocationError(err.message || 'Live GPS tracking interrupted.');
+        if (err.code === 1) {
+          setLocationError(
+            'Browser / Phone settings me Location ko "Allow" kar dein, phir live tracking automatic chalegi.'
+          );
+        } else {
+          setLocationError(err.message || 'Live GPS tracking interrupted.');
+        }
       },
       {
         enableHighAccuracy: true,
@@ -2446,7 +2641,59 @@ export default function App() {
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [liveTrackingEnabled, setCurrentLocation]);
+  }, [liveTrackingEnabled, setCurrentLocation, setLiveTrackingEnabled]);
+
+  // One-time upgrade: ensure location policy is set to allow (unless explicitly denied)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const migrationKey = 'jarvis_location_perm_default_allow_v1';
+    try {
+      if (window.localStorage.getItem(migrationKey) === 'done') return;
+      window.localStorage.setItem(migrationKey, 'done');
+      window.localStorage.setItem('jarvis_auto_timeline_enabled_v1', 'true');
+      setStoredPermissions((prev) =>
+        mergeDefaultPermissions(prev).map((p) =>
+          p.id === 'geolocation' && p.accessLevel === 'ask'
+            ? { ...p, accessLevel: 'allow' }
+            : p
+        )
+      );
+      setLiveTrackingEnabled(true);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [setLiveTrackingEnabled, setStoredPermissions]);
+
+  // Silent startup location check-in if permission is already granted (no popup)
+  useEffect(() => {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.permissions?.query ||
+      !navigator.geolocation ||
+      !isAutoTimelineEnabled()
+    ) {
+      return;
+    }
+    const geoPolicy = systemPermissionsRef.current.find(
+      (p) => p.id === 'geolocation'
+    );
+    if (geoPolicy?.accessLevel === 'deny') return;
+
+    let cancelled = false;
+    void navigator.permissions
+      .query({ name: 'geolocation' as PermissionName })
+      .then((status) => {
+        if (!cancelled && status.state === 'granted' && !currentLocationRef.current) {
+          void refreshCurrentLocation({ silent: true });
+        }
+      })
+      .catch(() => {
+        // Ignore browsers without permissions.query geolocation support
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshCurrentLocation]);
 
   const showScreenTargetHint = (
     hint: ScreenTargetHint,
@@ -3853,6 +4100,19 @@ export default function App() {
         setActiveView('chat');
       }
       return `Generating SVG & PNG · "${title}"`;
+    }
+    if (name === 'send_chat_photo') {
+      const title = String(args.title || args.prompt || 'Chat Photo').trim();
+      if (Array.isArray(args.photos) && args.photos.length > 0) {
+        return `Photo · "${title}"`;
+      }
+      if (typeof args.svg === 'string' && args.svg.trim()) {
+        return `Design Preview · "${title}"`;
+      }
+      if (typeof args.error === 'string' && args.error.trim()) {
+        return `Photo failed · ${args.error}`;
+      }
+      return `Generating photo · "${title}"`;
     }
     if (name === 'search_photos') {
       const query = String(args.query || '').trim();
@@ -5432,41 +5692,101 @@ export default function App() {
         rawText,
         contactsRef.current,
         callLogsRef.current,
-        deviceState
+        deviceState,
+        {
+          tasks,
+          notes,
+          memories,
+          expenses,
+          alarms,
+          userName: profile.userName,
+        }
       );
-      if (!cmd) return null;
-      if (cmd.kind === 'set_alarm') {
-        const hhmm = `${String(cmd.hour).padStart(2, '0')}:${String(cmd.minute).padStart(2, '0')}`;
-        handleAddAlarm({ label: cmd.label, kind: 'alarm', timeHHMM: hhmm });
-      } else if (cmd.kind === 'set_timer') {
-        handleAddTimer(cmd.seconds, cmd.label);
-      } else if (cmd.kind === 'torch') {
-        void setDeviceTorch(cmd.enabled).then(() => handleRefreshDeviceState());
-      } else if (cmd.kind === 'volume') {
-        void setDeviceVolume(cmd.percent).then(() => handleRefreshDeviceState());
-      } else if (cmd.kind === 'brightness') {
-        void setDeviceBrightness(cmd.percent).then(() => handleRefreshDeviceState());
-      } else if (cmd.kind === 'ringer') {
-        void setDeviceRingerMode(cmd.mode).then(() => handleRefreshDeviceState());
-      } else if (cmd.kind === 'expense') {
-        handleAddExpense({
-          amount: cmd.amount,
-          type: cmd.entryType,
-          category: cmd.category,
-          note: cmd.title,
-          dateIso: localTodayIso(),
-        });
-      } else if (cmd.kind === 'call') {
-        void executeDirectPhoneCall(cmd.phoneNumber);
+      if (cmd) {
+        if (cmd.kind === 'set_alarm') {
+          const hhmm = `${String(cmd.hour).padStart(2, '0')}:${String(cmd.minute).padStart(2, '0')}`;
+          handleAddAlarm({ label: cmd.label, kind: 'alarm', timeHHMM: hhmm });
+        } else if (cmd.kind === 'set_timer') {
+          handleAddTimer(cmd.seconds, cmd.label);
+        } else if (cmd.kind === 'torch') {
+          void setDeviceTorch(cmd.enabled).then(() => handleRefreshDeviceState());
+        } else if (cmd.kind === 'volume') {
+          void setDeviceVolume(cmd.percent).then(() => handleRefreshDeviceState());
+        } else if (cmd.kind === 'brightness') {
+          void setDeviceBrightness(cmd.percent).then(() => handleRefreshDeviceState());
+        } else if (cmd.kind === 'ringer') {
+          void setDeviceRingerMode(cmd.mode).then(() => handleRefreshDeviceState());
+        } else if (cmd.kind === 'expense') {
+          handleAddExpense({
+            amount: cmd.amount,
+            type: cmd.entryType,
+            category: cmd.category,
+            note: cmd.title,
+            dateIso: localTodayIso(),
+          });
+        } else if (cmd.kind === 'call') {
+          void executeDirectPhoneCall(cmd.phoneNumber);
+        } else if (cmd.kind === 'add_task') {
+          handleAddTask(cmd.title, cmd.priority);
+        } else if (cmd.kind === 'add_note') {
+          handleAddNote(cmd.title, cmd.content);
+        } else if (cmd.kind === 'add_memory') {
+          handleAddMemory(cmd.fact, cmd.category);
+        }
+        return cmd.reply;
       }
-      return cmd.reply;
+
+      // Check natural Hinglish Udhaar Khata entry (e.g. "Rahul ko 5000 udhaar diya")
+      const udhaar = parseUdhaarSentence(rawText);
+      if (udhaar) {
+        const existing = loadUdhaarEntries();
+        saveUdhaarEntries([
+          {
+            id: `udh_${Date.now()}`,
+            partyName: udhaar.partyName,
+            kind: udhaar.kind,
+            amount: udhaar.amount,
+            note: udhaar.note,
+            dateIso: localTodayIso(),
+            settled: false,
+            createdAt: Date.now(),
+          },
+          ...existing,
+        ]);
+        return udhaar.kind === 'given'
+          ? `Udhaar Khata me save ho gaya: ${udhaar.partyName} se ₹${udhaar.amount.toLocaleString('en-IN')} lene hain.`
+          : `Udhaar Khata me save ho gaya: ${udhaar.partyName} ko ₹${udhaar.amount.toLocaleString('en-IN')} dene hain.`;
+      }
+
+      // Check Location Timeline memory recall (e.g. "Mai kahan kahan gaya tha?")
+      const timelineReply = tryAnswerTimelineQuery(rawText);
+      if (timelineReply) {
+        return timelineReply;
+      }
+
+      // Check "Kya Kahan Rakha Hai?" Item Finder save/query
+      const itemFinderReply = tryHandleItemFinderCommand(rawText);
+      if (itemFinderReply) {
+        return itemFinderReply;
+      }
+
+      return null;
     },
     [
+      alarms,
       deviceState,
+      expenses,
       handleAddAlarm,
       handleAddExpense,
+      handleAddMemory,
+      handleAddNote,
+      handleAddTask,
       handleAddTimer,
       handleRefreshDeviceState,
+      memories,
+      notes,
+      profile.userName,
+      tasks,
     ]
   );
 
@@ -5510,37 +5830,45 @@ export default function App() {
     async (text: string) => {
       const clean = text.trim().slice(0, 1200);
       if (!clean) return;
-      try {
-        const res = await apiFetch('/api/tts', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: clean, voiceName: profile.voiceName || 'Charon' }),
-        });
-        if (res.ok) {
-          const data = (await res.json()) as {
-            audioBase64?: string;
-            mimeType?: string;
-            fallback?: string;
-          };
-          if (data.audioBase64 && data.fallback !== 'browser_tts') {
-            const audio = new Audio(
-              `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`
-            );
-            setIsJarvisSpeaking(true);
-            audio.onended = () => setIsJarvisSpeaking(false);
-            audio.onerror = () => setIsJarvisSpeaking(false);
-            await audio.play();
-            return;
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        try {
+          const res = await apiFetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: clean, voiceName: profile.voiceName || 'Charon' }),
+          });
+          if (res.ok) {
+            const data = (await res.json()) as {
+              audioBase64?: string;
+              mimeType?: string;
+              fallback?: string;
+            };
+            if (data.audioBase64 && data.fallback !== 'browser_tts') {
+              const audio = new Audio(
+                `data:${data.mimeType || 'audio/wav'};base64,${data.audioBase64}`
+              );
+              setIsJarvisSpeaking(true);
+              audio.onended = () => setIsJarvisSpeaking(false);
+              audio.onerror = () => setIsJarvisSpeaking(false);
+              await audio.play();
+              return;
+            }
           }
+        } catch {
+          // Fallback to browser TTS
         }
-      } catch {
-        // Fallback to browser TTS
       }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         try {
+          const spoken = clean
+            .replace(/\p{Extended_Pictographic}/gu, '')
+            .replace(/[\uFE0F\u200D]/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+          if (!spoken) return;
           window.speechSynthesis.cancel();
-          const utter = new SpeechSynthesisUtterance(clean);
-          utter.lang = /[\u0900-\u097F]/.test(clean) ? 'hi-IN' : 'en-IN';
+          const utter = new SpeechSynthesisUtterance(spoken);
+          utter.lang = /[\u0900-\u097F]/.test(spoken) ? 'hi-IN' : 'en-IN';
           setIsJarvisSpeaking(true);
           utter.onstart = () => setIsJarvisSpeaking(true);
           utter.onend = () => setIsJarvisSpeaking(false);
@@ -5579,6 +5907,27 @@ export default function App() {
     }
   }, [profile, tasks, notes, memories, expenses, alarms, conversations, setCloudLastSyncedAt]);
 
+  const [autoCloudSync, setAutoCloudSync] = useState<boolean>(isAutoCloudSyncEnabled);
+
+  const handleToggleAutoCloudSync = useCallback((enabled: boolean) => {
+    setAutoCloudSync(enabled);
+    setAutoCloudSyncEnabled(enabled);
+  }, []);
+
+  // Debounced automatic local snapshot backup (and optional Firebase auto-sync)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (isAutoBackupEnabled()) {
+        saveRollingLocalSnapshot();
+      }
+      if (autoCloudSync && cloudUserEmail && !cloudSyncBusy) {
+        void handleCloudPush();
+      }
+    }, 6000);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, notes, expenses, alarms, contractorSites, recurringBills, autoCloudSync, cloudUserEmail]);
+
   const handleCloudPull = useCallback(async () => {
     setCloudSyncBusy(true);
     setCloudSyncMessage(null);
@@ -5605,16 +5954,52 @@ export default function App() {
   }, [setProfile, setTasks, setNotes, setMemories, setExpenses, setAlarms, setConversations, setCloudLastSyncedAt]);
 
   const handleCloudSignIn = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      const offlineMsg = 'Offline Mode: Gmail login ke liye internet chahiye.';
+      setCloudSyncMessage(offlineMsg);
+      setGmailNotice({ type: 'error', message: offlineMsg });
+      return;
+    }
     setCloudSyncBusy(true);
     setCloudSyncMessage(null);
+    setGmailNotice(null);
     try {
-      const { user } = await googleSignIn();
-      setCloudUserEmail(user.email || user.displayName || 'Signed in');
-      setCloudSyncMessage('Signed in with Google. Tap Sync Now or Restore.');
+      const { user, accessToken } = await googleAccountLogin();
+      const email = user.email || '';
+      const displayName = user.displayName || '';
+      setCloudUserEmail(email || displayName || 'Signed in');
+      setGoogleUser({ email, displayName });
+      if (accessToken) {
+        setNeedsGoogleAuth(false);
+        setCloudSyncMessage(`Gmail signed in (${email || displayName}). Syncing Workspace & Cloud...`);
+        setGmailNotice({
+          type: 'success',
+          message: `Gmail login successful: ${email || displayName}`,
+        });
+        void syncWithGoogleToken(accessToken);
+      } else {
+        setNeedsGoogleAuth(true);
+        setCloudSyncMessage('Signed in with Gmail. Tap Sync Now or Restore.');
+        setGmailNotice({
+          type: 'success',
+          message: `Signed in with Gmail: ${email || displayName}`,
+        });
+      }
     } catch (err) {
-      setCloudSyncMessage(
-        err instanceof Error ? err.message : 'Google sign-in failed.'
-      );
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const friendlyMsg =
+        code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request'
+          ? 'Gmail login popup band kar diya gaya.'
+          : code === 'auth/popup-blocked'
+            ? 'Browser ne login popup block kiya hai — popups allow karke dubara try karein.'
+            : err instanceof Error
+              ? err.message
+              : 'Gmail login failed.';
+      setCloudSyncMessage(friendlyMsg);
+      setGmailNotice({ type: 'error', message: friendlyMsg });
     } finally {
       setCloudSyncBusy(false);
     }
@@ -5624,13 +6009,38 @@ export default function App() {
     try {
       await logoutGoogle();
       setCloudUserEmail(null);
+      setGoogleUser(null);
+      setNeedsGoogleAuth(true);
+      setGoogleEvents([]);
+      setGoogleEmails([]);
+      setGoogleTasks([]);
+      setContactSyncStatus(null);
       setCloudSyncMessage('Signed out.');
+      setGmailNotice({ type: 'success', message: 'Gmail account signed out.' });
     } catch (err) {
-      setCloudSyncMessage(
-        err instanceof Error ? err.message : 'Sign-out failed.'
-      );
+      const msg = err instanceof Error ? err.message : 'Sign-out failed.';
+      setCloudSyncMessage(msg);
+      setGmailNotice({ type: 'error', message: msg });
     }
   }, []);
+
+  const handleSyncGmailAndCloud = useCallback(async () => {
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setGmailNotice({
+        type: 'error',
+        message: 'Offline Mode: Sync ke liye internet connection chahiye.',
+      });
+      return;
+    }
+    await handleCloudPush();
+    if (getAccessToken()) {
+      await handleSyncGoogleContacts();
+    }
+    setGmailNotice({
+      type: 'success',
+      message: 'Cloud backup aur Gmail sync complete ho gaya.',
+    });
+  }, [handleCloudPush]);
 
   // Firebase Auth listener for Cloud Sync status
   useEffect(() => {
@@ -6421,6 +6831,24 @@ export default function App() {
         attachments: attachments.length > 0 ? attachments : undefined,
       };
 
+    const lowerForVisual = text.toLowerCase();
+    const expectsAutoInlinePhoto =
+      typeof navigator !== 'undefined' &&
+      navigator.onLine !== false &&
+      !/\b(expense|kharch|hisab|hazri|attendance|quotation|invoice|bill\s*banao|delete\s*chat|delete\s*photo|delete\s*video|call\s*karo|alarm|timer|reminder|whatsapp|gmail|login|video\s*banao|app\s*banao|website\s*banao|song|gana\s*gao)\b/i.test(
+        lowerForVisual
+      ) &&
+      (/\b(gypsum|false\s*ceiling|pop\s*(ceiling|design)|ceiling\s*design|cove\s*light|modular\s*kitchen|wardrobe|almirah|tv\s*unit|sofa\s*design|bedroom\s*design|living\s*room|drawing\s*room|hall\s*design|bathroom\s*(tile|design)|wall\s*panel|louvers|fluted\s*panel|front\s*elevation|3d\s*elevation|marble\s*flooring|tile\s*design|wallpaper|chandelier|interior\s*design|furniture\s*design|mandap|gate\s*design|railing\s*design|staircase|balcony\s*design)\b/i.test(
+        lowerForVisual
+      ) ||
+        /\b(photo|image|pic|picture|tasveer|tasvir|sample|preview|kaisa\s*dikhta|kaisi\s*dikhti|look\s*like)\b/i.test(
+          lowerForVisual
+        ) ||
+        (/\b(design|model|style|photo)\b/i.test(lowerForVisual) &&
+          /\b(dikhao|bhejo|send|show|batao|suggest|idea)\b/i.test(
+            lowerForVisual
+          )));
+
     const assistantMessageId = crypto.randomUUID();
     const assistantPlaceholder: ChatMessage = {
       id: assistantMessageId,
@@ -6428,6 +6856,7 @@ export default function App() {
       content: '',
       createdAt: now + 1,
       isStreaming: true,
+      photosLoading: expectsAutoInlinePhoto || undefined,
       toolActions: [],
       sources: [],
     };
@@ -6504,12 +6933,140 @@ export default function App() {
     isGeneratingRef.current = true;
     setIsGenerating(true);
 
+    // Instant exact recall for Location Timeline & Item Finder questions (online & offline)
+    const directLocalMemoryReply =
+      tryAnswerTimelineQuery(text) || tryHandleItemFinderCommand(text);
+    if (directLocalMemoryReply) {
+      updateAssistantMessage((m) => ({
+        ...m,
+        content: directLocalMemoryReply,
+        isStreaming: false,
+      }));
+      options.onReplyChunk?.(directLocalMemoryReply);
+      if (options.speakReply || profile.autoSpeak) {
+        void handleSpeakQuick(directLocalMemoryReply.replace(/\*\*/g, ''));
+      }
+      isGeneratingRef.current = false;
+      setIsGenerating(false);
+      abortControllerRef.current = null;
+      return true;
+    }
+
+    // Direct Chat-to-Studio shortcut when user asks to build a website or app
+    const lowerStudioText = text.toLowerCase();
+    const wantsWebsite =
+      /\b(website|web\s*site|landing\s*page|web\s*page|portfolio\s*site)\b/.test(lowerStudioText) &&
+      /\b(bana|banao|banado|bana\s*do|bana\s*de|create|make|build|design|ready)\b/.test(lowerStudioText);
+    const wantsApp =
+      !wantsWebsite &&
+      /\bapp\b/.test(lowerStudioText) &&
+      !/\b(whatsapp|open|khol|chalu|settings|install|update|uninstall|delete|remove)\b/.test(lowerStudioText) &&
+      /\b(bana|banao|banado|bana\s*do|bana\s*de|create|make|build|design|ready)\b/.test(lowerStudioText);
+    const wantsGitHub =
+      /\b(github|git\s*hab|git\s*hub)\b/.test(lowerStudioText) &&
+      /\b(jod|connect|link|download|sync|save|push|repo)\b/.test(lowerStudioText);
+    if (wantsGitHub) {
+      const reply =
+        'GitHub Sync panel khol diya hai! Yahan se aap GitHub connect kar sakte hain, bani hui apps ko repo me save kar sakte hain, aur koi bhi repo `.zip` me download kar sakte hain.';
+      updateAssistantMessage((m) => ({
+        ...m,
+        content: reply,
+        isStreaming: false,
+      }));
+      options.onReplyChunk?.(reply);
+      setStudioRequest({ mode: 'github', prompt: text, token: Date.now() });
+      setActiveView('tools');
+      isGeneratingRef.current = false;
+      setIsGenerating(false);
+      abortControllerRef.current = null;
+      return true;
+    }
+
+    const wantsGmailLogin =
+      /\b(gmail|google\s*account)\b/.test(lowerStudioText) &&
+      /\b(login|log\s*in|sign\s*in|signin|connect|jod|account|khol|open)\b/.test(
+        lowerStudioText
+      );
+    if (wantsGmailLogin) {
+      const alreadyEmail = cloudUserEmail || googleUser?.email;
+      const reply = alreadyEmail
+        ? `Aapka Gmail account (${alreadyEmail}) pehle se logged in hai! Google & Gmail panel khol diya hai.`
+        : 'Gmail login open kar diya hai! Aap upar header ya sidebar ke "Gmail Login" button se bhi kabhi bhi sign in kar sakte hain.';
+      updateAssistantMessage((m) => ({
+        ...m,
+        content: reply,
+        isStreaming: false,
+      }));
+      options.onReplyChunk?.(reply);
+      setActiveView('google');
+      if (!alreadyEmail && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+        void handleCloudSignIn();
+      }
+      isGeneratingRef.current = false;
+      setIsGenerating(false);
+      abortControllerRef.current = null;
+      return true;
+    }
+
+    if (wantsWebsite || wantsApp) {
+      const targetMode = wantsWebsite ? 'website' : 'app';
+      const reply = wantsWebsite
+        ? 'AI Website Builder khol diya hai! Aapka live preview tayar ho raha hai — wahan se Theme, Edit, Fullscreen aur `.html` download sab kar sakte hain.'
+        : 'AI App Builder khol diya hai! Aapka working phone-frame app ban raha hai — wahan se Edit aur `.html` download kar sakte hain.';
+      updateAssistantMessage((m) => ({
+        ...m,
+        content: reply,
+        isStreaming: false,
+      }));
+      options.onReplyChunk?.(reply);
+      setStudioRequest({ mode: targetMode, prompt: text, token: Date.now() });
+      setActiveView('tools');
+      isGeneratingRef.current = false;
+      setIsGenerating(false);
+      abortControllerRef.current = null;
+      return true;
+    }
+
     // Offline Mode: run local router immediately OR queue complex AI/contractor commands for auto-sync
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
       const localReply = executeOfflineLocalCommand(text);
+      const wantsOfflineVisual =
+        !/\b(expense|kharch|hisab|hazri|attendance|quotation|invoice|bill\s*banao|delete|call|alarm|timer|reminder|whatsapp|gmail|login|video|app|website|song)\b/i.test(
+          lowerStudioText
+        ) &&
+        (/\b(gypsum|false\s*ceiling|pop\s*(ceiling|design)|ceiling|cove\s*light|modular\s*kitchen|wardrobe|tv\s*unit|sofa|bedroom|living\s*room|bathroom|elevation|interior|photo|picture|tasveer|design\s*dikhao|design\s*bhejo)\b/i.test(
+          lowerStudioText
+        ));
+      let offlineImages: GeneratedImageItem[] | undefined;
+      if (wantsOfflineVisual) {
+        const offlineArt = buildOfflineStudioPhoto(
+          text.trim(),
+          '16:9',
+          'Realistic'
+        );
+        offlineImages = [
+          {
+            id: crypto.randomUUID(),
+            title: offlineArt.title,
+            prompt: text.trim(),
+            caption: 'Offline Preview (Online aane par HD AI Photo generate hogi)',
+            svg: offlineArt.svgCode,
+            width: offlineArt.width,
+            height: offlineArt.height,
+            aspectRatio: '16:9',
+            style: offlineArt.style,
+            createdAt: Date.now(),
+            isLoading: false,
+          },
+        ];
+      }
+
       let offlineMsg = localReply || '';
       if (!localReply) {
-        if (!options.skipOfflineQueue && text.trim()) {
+        if (wantsOfflineVisual) {
+          offlineMsg =
+            'Offline Mode: Abhi internet band hai, isliye aapke topic ke hisaab se offline visual preview card chat me bhej diya hai. Online aate hi AI realistic photo bhi ban jayegi!';
+        } else if (!options.skipOfflineQueue && text.trim()) {
           enqueueOfflineAction(text);
           window.dispatchEvent(new CustomEvent('jarvis_offline_queue_updated'));
           offlineMsg =
@@ -6518,11 +7075,13 @@ export default function App() {
           offlineMsg =
             'Offline mode: Internet band hai. Main offline alarm, timer, torch, volume, brightness, ringer, battery, time/date, hisab aur cached contact calls chala sakta hu.';
         }
-        completedSuccessfully = false;
+        completedSuccessfully = wantsOfflineVisual;
       }
       updateAssistantMessage((m) => ({
         ...m,
         content: offlineMsg,
+        photosLoading: false,
+        generatedImages: offlineImages || m.generatedImages,
         isStreaming: false,
       }));
       options.onReplyChunk?.(offlineMsg);
@@ -6622,7 +7181,10 @@ export default function App() {
         body: JSON.stringify({
           messages: payloadMessages,
           profile: effectiveProfile,
-          memories,
+          memories: [
+            ...memories,
+            ...formatTimelineSummaryForMemory(loadLocationTimeline()),
+          ],
           tasks,
           notes,
           contacts: contactsRef.current,
@@ -6704,7 +7266,7 @@ export default function App() {
 
               let generatedGraphic: GeneratedImageItem | null = null;
               if (
-                evt.name === 'generate_svg_image' &&
+                (evt.name === 'generate_svg_image' || evt.name === 'send_chat_photo') &&
                 typeof evt.args.svg === 'string' &&
                 evt.args.svg.trim()
               ) {
@@ -6729,7 +7291,8 @@ export default function App() {
               }
 
               const fetchedPhotos =
-                evt.name === 'search_photos' && Array.isArray(evt.args.photos)
+                (evt.name === 'search_photos' || evt.name === 'send_chat_photo') &&
+                Array.isArray(evt.args.photos)
                   ? (evt.args.photos as PhotoItem[])
                   : null;
 
@@ -6789,6 +7352,8 @@ export default function App() {
                 ...m,
                 toolActions: [...(m.toolActions || []), toolAction],
                 location: resolvedLocation ?? m.location,
+                photosLoading:
+                  fetchedPhotos || generatedGraphic ? false : m.photosLoading,
                 generatedImages: generatedGraphic
                   ? [...(m.generatedImages || []), generatedGraphic]
                   : m.generatedImages,
@@ -6811,12 +7376,14 @@ export default function App() {
               updateAssistantMessage((m) => ({
                 ...m,
                 content: errMsg,
+                photosLoading: false,
                 isError: true,
                 isStreaming: false,
               }));
             } else if (evt.type === 'done') {
               updateAssistantMessage((m) => ({
                 ...m,
+                photosLoading: false,
                 isStreaming: false,
               }));
             }
@@ -6830,6 +7397,7 @@ export default function App() {
         updateAssistantMessage((m) => ({
           ...m,
           content: m.content || 'Stopped.',
+          photosLoading: false,
           isStreaming: false,
         }));
       } else {
@@ -6877,7 +7445,11 @@ export default function App() {
       isGeneratingRef.current = false;
       setIsGenerating(false);
       abortControllerRef.current = null;
-      updateAssistantMessage((m) => ({ ...m, isStreaming: false }));
+      updateAssistantMessage((m) => ({
+        ...m,
+        photosLoading: false,
+        isStreaming: false,
+      }));
       if ((options.speakReply || profile.autoSpeak) && finalAssistantText.trim()) {
         void handleSpeakQuick(finalAssistantText);
       }
@@ -7017,11 +7589,19 @@ export default function App() {
   const geolocationPolicyLevel =
     systemPermissions.find((p) => p.id === 'geolocation')?.accessLevel || 'allow';
 
+  const activeGmailEmail = cloudUserEmail || googleUser?.email || null;
+  const activeGmailDisplayName = googleUser?.displayName || null;
+  const gmailBusy = cloudSyncBusy || isSyncingContacts;
+
   return (
     <div className="h-screen supports-[height:100dvh]:h-[100dvh] w-screen overflow-hidden flex hud-canvas text-zinc-900 dark:text-zinc-100">
       <Sidebar
-        conversations={conversations}
-        activeConversationId={activeConversationId}
+        conversations={
+          decoyMode && securityConfig.lockChatInDecoy ? [] : conversations
+        }
+        activeConversationId={
+          decoyMode && securityConfig.lockChatInDecoy ? null : activeConversationId
+        }
         onSelectConversation={handleSelectConversation}
         onNewChat={handleNewChat}
         onDeleteConversation={handleDeleteConversation}
@@ -7035,6 +7615,12 @@ export default function App() {
         activeView={activeView}
         mobileOpen={mobileSidebarOpen}
         onCloseMobile={() => setMobileSidebarOpen(false)}
+        gmailEmail={activeGmailEmail}
+        gmailDisplayName={activeGmailDisplayName}
+        gmailBusy={gmailBusy}
+        onGmailLogin={() => void handleCloudSignIn()}
+        onGmailLogout={() => void handleCloudSignOut()}
+        onOpenGoogleView={() => setActiveView('google')}
       />
 
       <div className="flex-1 flex flex-col min-w-0 h-full">
@@ -7044,7 +7630,37 @@ export default function App() {
           onOpenMobileSidebar={() => setMobileSidebarOpen(true)}
           onDemandMode={Boolean(profile.onDemandMode)}
           onToggleOnDemandMode={handleToggleOnDemandMode}
+          isLockEnabled={securityConfig.enabled}
+          onLockNow={handleLockNow}
+          gmailEmail={activeGmailEmail}
+          gmailDisplayName={activeGmailDisplayName}
+          gmailWorkspaceConnected={!needsGoogleAuth && Boolean(activeGmailEmail)}
+          gmailBusy={gmailBusy}
+          onGmailLogin={() => void handleCloudSignIn()}
+          onGmailLogout={() => void handleCloudSignOut()}
+          onOpenGoogleView={() => setActiveView('google')}
+          onSyncGmailAndCloud={() => void handleSyncGmailAndCloud()}
         />
+
+        {gmailNotice && (
+          <div
+            className={`px-4 sm:px-6 py-2 border-b flex items-center justify-between gap-2 text-xs shrink-0 ${
+              gmailNotice.type === 'success'
+                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800/60 text-emerald-800 dark:text-emerald-200'
+                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-800 dark:text-amber-300'
+            }`}
+          >
+            <span>{gmailNotice.message}</span>
+            <button
+              type="button"
+              onClick={() => setGmailNotice(null)}
+              aria-label="Dismiss Gmail notice"
+              className="p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
 
         {screenShare.error && (
           <div className="px-4 sm:px-6 py-2 bg-amber-50 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/60 flex items-center justify-between gap-2 text-xs text-amber-800 dark:text-amber-300 shrink-0">
@@ -7104,7 +7720,18 @@ export default function App() {
           </div>
         )}
 
-        {activeView === 'chat' && (
+        {activeView === 'chat' && decoyMode && securityConfig.lockChatInDecoy && (
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center text-zinc-500 dark:text-zinc-400">
+            <p className="text-sm font-display font-semibold text-zinc-700 dark:text-sky-100">
+              No conversations yet
+            </p>
+            <p className="text-xs mt-1">
+              Start a new thread from the top bar whenever you are ready.
+            </p>
+          </div>
+        )}
+
+        {activeView === 'chat' && !(decoyMode && securityConfig.lockChatInDecoy) && (
           <ChatView
             messages={activeConversation?.messages || []}
             isGenerating={isGenerating}
@@ -7167,7 +7794,26 @@ export default function App() {
             onDeleteAllPhotosInMessage={handleDeleteAllPhotosInMessage}
             onDeleteGeneratedImage={handleDeleteGeneratedImage}
             onDeleteGeneratedSong={handleDeleteGeneratedSong}
+            onToggleMessageReaction={handleToggleMessageReaction}
+            onToggleMessagePin={handleToggleMessagePin}
           />
+        )}
+
+        {geofenceToast && (
+          <div className="fixed top-16 left-1/2 -translate-x-1/2 z-50 max-w-md w-[calc(100%-2rem)] px-4 py-2.5 rounded-xl border border-emerald-500/40 bg-emerald-950/95 text-emerald-100 shadow-2xl flex items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              <MapPin className="w-4 h-4 text-emerald-400 shrink-0" />
+              <span className="truncate font-medium">{geofenceToast}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setGeofenceToast(null)}
+              className="text-emerald-300 hover:text-white shrink-0"
+              aria-label="Dismiss location alert"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         )}
 
         {(activeView === 'voice' || profile.alwaysActive !== false) && (
@@ -7352,6 +7998,13 @@ export default function App() {
                 [],
                 { useWebSearch: true, thinkingMode: 'smart' }
               );
+            }}
+            onAskTimeline={(prompt) => {
+              setActiveView('chat');
+              void handleSendMessage(prompt, [], {
+                useWebSearch: false,
+                thinkingMode: 'fast',
+              });
             }}
             onOpenPermissions={() => setActiveView('permissions')}
           />
@@ -7541,7 +8194,16 @@ export default function App() {
           />
         )}
 
-        {activeView === 'memory' && (
+        {activeView === 'memory' &&
+          decoyMode &&
+          securityConfig.protectedViews.includes('memory') && (
+            <div className="flex-1 flex items-center justify-center p-6 text-xs text-zinc-500 dark:text-zinc-400">
+              No saved memory items found.
+            </div>
+          )}
+
+        {activeView === 'memory' &&
+          !(decoyMode && securityConfig.protectedViews.includes('memory')) && (
           <MemoryPersonaView
             profile={profile}
             onUpdateProfile={setProfile}
@@ -7652,10 +8314,31 @@ export default function App() {
                 autoPlay: true,
               });
             }}
+            tasks={tasks}
+            pendingBillsCount={
+              recurringBills.filter(
+                (b) => b.active && b.lastPaidMonthIso !== localTodayIso().slice(0, 7)
+              ).length
+            }
+            pendingBillsAmount={recurringBills
+              .filter((b) => b.active && b.lastPaidMonthIso !== localTodayIso().slice(0, 7))
+              .reduce((sum, b) => sum + b.amount, 0)}
+            activeSitesCount={contractorSites.filter((s) => s.status === 'active').length}
+            autoCloudSync={autoCloudSync}
+            onToggleAutoCloudSync={handleToggleAutoCloudSync}
           />
         )}
 
-        {activeView === 'hisab' && (
+        {activeView === 'hisab' &&
+          decoyMode &&
+          securityConfig.protectedViews.includes('hisab') && (
+            <div className="flex-1 flex items-center justify-center p-6 text-xs text-zinc-500 dark:text-zinc-400">
+              No expenses recorded yet.
+            </div>
+          )}
+
+        {activeView === 'hisab' &&
+          !(decoyMode && securityConfig.protectedViews.includes('hisab')) && (
           <HisabView
             expenses={expenses}
             onAddExpense={handleAddExpense}
@@ -7668,7 +8351,16 @@ export default function App() {
           />
         )}
 
-        {activeView === 'docs' && (
+        {activeView === 'docs' &&
+          decoyMode &&
+          securityConfig.protectedViews.includes('docs') && (
+            <div className="flex-1 flex items-center justify-center p-6 text-xs text-zinc-500 dark:text-zinc-400">
+              No documents available.
+            </div>
+          )}
+
+        {activeView === 'docs' &&
+          !(decoyMode && securityConfig.protectedViews.includes('docs')) && (
           <DocsTranslatorView onSpeakText={(txt) => void handleSpeakQuick(txt)} />
         )}
 
@@ -7705,9 +8397,29 @@ export default function App() {
         {activeView === 'tools' && (
           <ToolsView
             currentLocation={currentLocation}
+            contacts={contacts}
+            callLogs={callLogs}
+            studioRequest={studioRequest}
+            securityConfig={securityConfig}
+            activeMasterPin={activeMasterPin}
+            decoyMode={decoyMode}
+            ownerVoicePrint={profile.ownerVoicePrint ?? null}
+            onSaveOwnerVoicePrint={(vp) =>
+              setProfile((prev) => ({
+                ...prev,
+                voiceLockEnabled: true,
+                ownerVoicePrint: vp,
+              }))
+            }
+            onUpdateSecurityConfig={handleUpdateSecurityConfig}
+            onSetActiveMasterPin={setActiveMasterPin}
+            onLockNow={handleLockNow}
             onRefreshLocation={() => void refreshCurrentLocation()}
             userName={profile.userName || profile.addressAs}
             onSpeak={(txt) => void handleSpeakQuick(txt)}
+            onAddAlarm={(label, timeHHMM) =>
+              handleAddAlarm({ label, kind: 'alarm', timeHHMM, repeatDaily: true })
+            }
             onSendToChat={(prompt) => {
               setActiveView('chat');
               void handleSendMessage(prompt, [], {
@@ -7718,7 +8430,16 @@ export default function App() {
           />
         )}
 
-        {activeView === 'contractor' && (
+        {activeView === 'contractor' &&
+          decoyMode &&
+          securityConfig.protectedViews.includes('contractor') && (
+            <div className="flex-1 flex items-center justify-center p-6 text-xs text-zinc-500 dark:text-zinc-400">
+              No active projects found.
+            </div>
+          )}
+
+        {activeView === 'contractor' &&
+          !(decoyMode && securityConfig.protectedViews.includes('contractor')) && (
           <ContractorView
             activeSubTab={contractorSubTab}
             onSubTabChange={setContractorSubTab}
@@ -8159,6 +8880,17 @@ export default function App() {
         }}
       />
       <OfflineIndicator />
+      {securityConfig.enabled && isAppLocked && (
+        <PinLockOverlay
+          config={securityConfig}
+          ownerVoicePrint={profile.ownerVoicePrint ?? null}
+          ownerName={profile.userName || profile.addressAs}
+          onAdaptivePitchSample={handleAdaptivePitchSample}
+          onUpdateConfig={handleUpdateSecurityConfig}
+          onUnlock={handleUnlockApp}
+          onResetAllLock={handleResetAllLock}
+        />
+      )}
     </div>
   );
 }

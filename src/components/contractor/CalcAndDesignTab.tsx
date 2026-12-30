@@ -19,6 +19,7 @@ import type {
   QuotationLineItem,
   RoomPreviewResult,
 } from '../../types/assistant';
+import { RoomPlanner2D } from './RoomPlanner2D';
 
 interface CalcAndDesignTabProps {
   onAddEstimateToQuote: (item: Omit<QuotationLineItem, 'id'>) => void;
@@ -714,6 +715,9 @@ export function CalcAndDesignTab({
           </div>
         )}
       </div>
+
+      {/* 2D Room & Interior Floorplan Helper */}
+      <RoomPlanner2D />
     </div>
   );
 }

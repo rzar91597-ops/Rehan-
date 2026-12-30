@@ -126,6 +126,7 @@ export interface ToolAction {
     | 'set_permission_policy'
     | 'generate_svg_image'
     | 'search_photos'
+    | 'send_chat_photo'
     | 'control_screen'
     | 'inspect_screen'
     | 'control_external_app'
@@ -260,6 +261,22 @@ export interface LocationSnapshot {
   updatedAt: number;
 }
 
+export interface LocationTimelineEntry {
+  id: string;
+  dateIso: string; // YYYY-MM-DD in local timezone
+  arrivedAt: number;
+  leftAt: number;
+  lat: number;
+  lng: number;
+  shortLabel: string;
+  area?: string;
+  city?: string;
+  formattedAddress: string;
+  googleMapsUrl: string;
+  source: 'gps' | 'live' | 'manual';
+  note?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -274,6 +291,8 @@ export interface ChatMessage {
   location?: LocationSnapshot;
   toolActions?: ToolAction[];
   sources?: GroundingSource[];
+  reactions?: string[];
+  pinned?: boolean;
   isStreaming?: boolean;
   isError?: boolean;
 }
@@ -830,7 +849,8 @@ export type ContractorSubTab =
   | 'pnl'
   | 'stock'
   | 'photos'
-  | 'sketch';
+  | 'sketch'
+  | 'brand';
 
 export type SiteStatus = 'planning' | 'active' | 'on_hold' | 'completed';
 
@@ -1117,7 +1137,104 @@ export interface PredictedBillInsight {
   status: 'overdue' | 'due_soon' | 'upcoming' | 'paid';
   source: 'manual' | 'pattern';
 }
-export type ToolsSubTab = 'sos' | 'pocket' | 'shop' | 'mood' | 'fun';
+export type ToolsSubTab =
+  | 'sos'
+  | 'pocket'
+  | 'studio'
+  | 'privacy'
+  | 'drive'
+  | 'smart'
+  | 'daily'
+  | 'focus'
+  | 'namaz'
+  | 'travel'
+  | 'weather'
+  | 'vehicle'
+  | 'health'
+  | 'shop'
+  | 'mood'
+  | 'fun';
+
+export interface SavedPlace {
+  id: string;
+  name: string;
+  lat: number;
+  lng: number;
+  radiusMeters: number;
+  reminderText?: string;
+  googleMapsUrl: string;
+  createdAt: number;
+}
+
+export interface VehicleRecord {
+  id: string;
+  name: string;
+  type: 'bike' | 'car' | 'scooty' | 'van';
+  plateNumber: string;
+  insuranceExpiryIso?: string;
+  nextServiceDateIso?: string;
+  lastServiceOdo?: number;
+  createdAt: number;
+}
+
+export interface FuelLogEntry {
+  id: string;
+  vehicleId: string;
+  dateIso: string;
+  odometerKm: number;
+  liters: number;
+  costInr: number;
+  createdAt: number;
+}
+
+export interface UdhaarEntry {
+  id: string;
+  partyName: string;
+  phone?: string;
+  kind: 'given' | 'taken'; // given = lene hain (receivable), taken = dene hain (payable)
+  amount: number;
+  note: string;
+  dateIso: string;
+  settled: boolean;
+  createdAt: number;
+}
+
+export interface TravelTrackItem {
+  id: string;
+  kind: 'pnr' | 'train' | 'flight';
+  code: string;
+  label: string;
+  dateIso?: string;
+  createdAt: number;
+}
+
+export interface HealthDailyLog {
+  dateIso: string;
+  steps: number;
+  waterMl: number;
+}
+
+export interface RoomFurnitureItem {
+  id: string;
+  kind:
+    | 'bed'
+    | 'wardrobe'
+    | 'sofa'
+    | 'tv'
+    | 'table'
+    | 'dining'
+    | 'kitchen'
+    | 'desk'
+    | 'door'
+    | 'window';
+  label: string;
+  xFt: number;
+  yFt: number;
+  wFt: number;
+  hFt: number;
+  rotation: number;
+  color: string;
+}
 
 export interface MedicalIdCard {
   fullName: string;

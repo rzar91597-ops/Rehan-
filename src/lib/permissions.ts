@@ -46,7 +46,7 @@ export const DEFAULT_SYSTEM_PERMISSIONS: SystemPermissionPolicy[] = [
     description:
       'Browser geolocation queries and turn-by-turn route launches in Google Maps.',
     category: 'hardware',
-    accessLevel: 'ask',
+    accessLevel: 'allow',
   },
   {
     id: 'bluetooth',

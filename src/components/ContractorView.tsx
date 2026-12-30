@@ -6,6 +6,7 @@ import {
   Image as ImageIcon,
   Package,
   PenTool,
+  QrCode,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -17,6 +18,8 @@ import { PnlAndDprTab } from './contractor/PnlAndDprTab';
 import { StockAndThekaTab } from './contractor/StockAndThekaTab';
 import { PhotosAndSnagsTab } from './contractor/PhotosAndSnagsTab';
 import { SketchAndDocsTab } from './contractor/SketchAndDocsTab';
+import { VisitingCardPanel } from './contractor/VisitingCardPanel';
+import { GreetingMakerPanel } from './contractor/GreetingMakerPanel';
 import type {
   ContractorBusinessProfile,
   ContractorDueItem,
@@ -112,6 +115,7 @@ export function ContractorView(props: ContractorViewProps) {
     { id: 'stock', label: 'Stock & Theka', icon: <Package className="h-3.5 w-3.5" /> },
     { id: 'photos', label: 'Photos & Snags', icon: <ImageIcon className="h-3.5 w-3.5" /> },
     { id: 'sketch', label: 'Sketch & Legal', icon: <PenTool className="h-3.5 w-3.5" /> },
+    { id: 'brand', label: 'QR Card & Posters', icon: <QrCode className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -248,6 +252,13 @@ export function ContractorView(props: ContractorViewProps) {
           sites={props.sites}
           businessProfile={props.businessProfile}
         />
+      )}
+
+      {props.activeSubTab === 'brand' && (
+        <div className="space-y-4">
+          <VisitingCardPanel businessProfile={props.businessProfile} />
+          <GreetingMakerPanel businessProfile={props.businessProfile} />
+        </div>
       )}
     </div>
   );

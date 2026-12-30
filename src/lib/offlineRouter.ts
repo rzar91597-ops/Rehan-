@@ -1,8 +1,22 @@
 import type {
+  AlarmItem,
   CallLogItem,
   ContactItem,
   DeviceSystemState,
+  ExpenseItem,
+  MemoryItem,
+  NoteItem,
+  TaskItem,
 } from '../types/assistant';
+
+export interface OfflineLocalContext {
+  tasks?: TaskItem[];
+  notes?: NoteItem[];
+  memories?: MemoryItem[];
+  expenses?: ExpenseItem[];
+  alarms?: AlarmItem[];
+  userName?: string;
+}
 
 export type OfflineCommandResult =
   | {
@@ -62,6 +76,28 @@ export type OfflineCommandResult =
       kind: 'call';
       contactName: string;
       phoneNumber: string;
+      reply: string;
+    }
+  | {
+      kind: 'add_task';
+      title: string;
+      priority: 'low' | 'medium' | 'high';
+      reply: string;
+    }
+  | {
+      kind: 'add_note';
+      title: string;
+      content: string;
+      reply: string;
+    }
+  | {
+      kind: 'add_memory';
+      fact: string;
+      category: 'preference' | 'personal' | 'work' | 'goal';
+      reply: string;
+    }
+  | {
+      kind: 'info';
       reply: string;
     };
 
@@ -126,11 +162,90 @@ function matchContactOrLog(
   return null;
 }
 
+function evaluateSafeArithmetic(rawInput: string): number | null {
+  const cleaned = rawInput
+    .replace(/\b(calculate|calc|hisab|kitna|hua|hoga|what is|equals|=)\b/gi, ' ')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/')
+    .replace(/,/g, '')
+    .trim();
+
+  // Handle "18% of 2500" or "2500 ka 18%"
+  const pctOf = cleaned.match(/^(\d+(?:\.\d+)?)\s*%\s*(?:of|ka)\s*(\d+(?:\.\d+)?)$/i);
+  if (pctOf) {
+    return (Number(pctOf[1]) / 100) * Number(pctOf[2]);
+  }
+  const ofPct = cleaned.match(/^(\d+(?:\.\d+)?)\s*(?:ka|of)\s*(\d+(?:\.\d+)?)\s*%$/i);
+  if (ofPct) {
+    return (Number(ofPct[1]) * Number(ofPct[2])) / 100;
+  }
+
+  if (!/^[0-9+\-*/().\s]+$/.test(cleaned) || !/[+\-*/]/.test(cleaned)) {
+    return null;
+  }
+
+  // Recursive-descent arithmetic parser (zero eval)
+  const tokens = cleaned.match(/\d+(?:\.\d+)?|[+\-*/()]/g);
+  if (!tokens || tokens.length === 0) return null;
+  let pos = 0;
+
+  const parseExpr = (): number => {
+    let val = parseTerm();
+    while (pos < tokens.length && (tokens[pos] === '+' || tokens[pos] === '-')) {
+      const op = tokens[pos++];
+      const rhs = parseTerm();
+      val = op === '+' ? val + rhs : val - rhs;
+    }
+    return val;
+  };
+  const parseTerm = (): number => {
+    let val = parseFactor();
+    while (pos < tokens.length && (tokens[pos] === '*' || tokens[pos] === '/')) {
+      const op = tokens[pos++];
+      const rhs = parseFactor();
+      if (op === '/' && rhs === 0) throw new Error('div0');
+      val = op === '*' ? val * rhs : val / rhs;
+    }
+    return val;
+  };
+  const parseFactor = (): number => {
+    const tok = tokens[pos];
+    if (tok === '-') {
+      pos++;
+      return -parseFactor();
+    }
+    if (tok === '+') {
+      pos++;
+      return parseFactor();
+    }
+    if (tok === '(') {
+      pos++;
+      const inner = parseExpr();
+      if (tokens[pos] !== ')') throw new Error('paren');
+      pos++;
+      return inner;
+    }
+    const num = Number(tok);
+    if (!Number.isFinite(num)) throw new Error('nan');
+    pos++;
+    return num;
+  };
+
+  try {
+    const res = parseExpr();
+    if (pos !== tokens.length || !Number.isFinite(res)) return null;
+    return Math.round(res * 10000) / 10000;
+  } catch {
+    return null;
+  }
+}
+
 export function tryParseOfflineCommand(
   input: string,
   contacts: ContactItem[] = [],
   callLogs: CallLogItem[] = [],
-  deviceState?: DeviceSystemState
+  deviceState?: DeviceSystemState,
+  context?: OfflineLocalContext
 ): OfflineCommandResult | null {
   const raw = input.trim();
   const s = normalize(raw);
@@ -342,5 +457,149 @@ export function tryParseOfflineCommand(
     }
   }
 
+  // 11) Add Task / Reminder offline
+  const taskAddMatch =
+    raw.match(/^(?:task|todo|reminder)\s*(?:add|jodo|likho|save|create)?\s*[:\-]?\s+(.+)/i) ||
+    raw.match(/^(.+?)\s+(?:task|reminder)\s+(?:add|jod|likh|save)\s*(?:karo|kar\s*do|kar\s*de)?$/i);
+  if (taskAddMatch && taskAddMatch[1].trim().length >= 2) {
+    const title = taskAddMatch[1].trim().slice(0, 140);
+    return {
+      kind: 'add_task',
+      title,
+      priority: /\b(urgent|jaldi|zaroori|important|high)\b/i.test(raw) ? 'high' : 'medium',
+      reply: `Offline mode: Task **"${title}"** save kar diya hai.`,
+    };
+  }
+
+  // 12) Save Note offline
+  const noteAddMatch = raw.match(
+    /^(?:note|notes)\s*(?:add|likho|save|banao|likh\s*lo)?\s*[:\-]?\s+(.+)/i
+  );
+  if (noteAddMatch && noteAddMatch[1].trim().length >= 2 && !/\b(dikhao|show|list|batao|padho)\b/i.test(s)) {
+    const content = noteAddMatch[1].trim();
+    const title = content.split(/[.!?\n]/)[0].slice(0, 42) || 'Offline Note';
+    return {
+      kind: 'add_note',
+      title,
+      content,
+      reply: `Offline mode: Note **"${title}"** save ho gaya.`,
+    };
+  }
+
+  // 13) Save Memory offline
+  const memMatch = raw.match(
+    /^(?:yaad\s*rakh(?:o|na)|remember(?:\s+that)?)\s*[:\-]?\s+(.+)/i
+  );
+  if (memMatch && memMatch[1].trim().length >= 3) {
+    const fact = memMatch[1].trim();
+    return {
+      kind: 'add_memory',
+      fact,
+      category: 'personal',
+      reply: `Offline mode: Memory me save kar liya — *"${fact}"*`,
+    };
+  }
+
+  // 14) Recall cached Tasks, Notes, Hisab, Alarms offline
+  if (/\b(tasks?|kaam|todo)\b/.test(s) && /\b(dikhao|batao|list|show|kya|pending|meri|mere)\b/.test(s)) {
+    const pending = (context?.tasks || []).filter((t) => !t.completed);
+    if (pending.length === 0) {
+      return {
+        kind: 'info',
+        reply: 'Offline mode: Abhi koi pending task nahi hai. Naya task jodne ke liye likhein: *"task add karo cement check karna hai"*',
+      };
+    }
+    const list = pending
+      .slice(0, 8)
+      .map((t, i) => `${i + 1}. ${t.title}${t.dueLabel ? ` (${t.dueLabel})` : ''}`)
+      .join('\n');
+    return {
+      kind: 'info',
+      reply: `Offline mode — Aapke **${pending.length}** pending tasks:\n${list}`,
+    };
+  }
+
+  if (/\b(notes?|likha)\b/.test(s) && /\b(dikhao|batao|list|show|mere|meri|saved)\b/.test(s)) {
+    const saved = context?.notes || [];
+    if (saved.length === 0) {
+      return {
+        kind: 'info',
+        reply: 'Offline mode: Koi saved note nahi mila. Likhein: *"note save karo site measurement 14x18 ft"*',
+      };
+    }
+    const list = saved
+      .slice(0, 6)
+      .map((n, i) => `${i + 1}. **${n.title}** — ${n.content.slice(0, 70)}`)
+      .join('\n');
+    return {
+      kind: 'info',
+      reply: `Offline mode — Saved Notes (${saved.length}):\n${list}`,
+    };
+  }
+
+  if (/\b(hisab|kharcha|expense|balance|kamai|income)\b/.test(s) && /\b(dikhao|batao|total|kitna|summary|aaj|mera)\b/.test(s)) {
+    const items = context?.expenses || [];
+    const today = new Date().toISOString().slice(0, 10);
+    let totalExp = 0;
+    let totalInc = 0;
+    let todayExp = 0;
+    for (const e of items) {
+      if (e.type === 'income') totalInc += e.amount;
+      else {
+        totalExp += e.amount;
+        if (e.dateIso === today) todayExp += e.amount;
+      }
+    }
+    return {
+      kind: 'info',
+      reply:
+        items.length === 0
+          ? 'Offline mode: Hisab me abhi koi entry nahi hai. Likhein: *"500 chai kharcha"*'
+          : `Offline Hisab Summary:\n• Aaj ka kharcha: **₹${todayExp.toLocaleString('en-IN')}**\n• Total Kharcha: **₹${totalExp.toLocaleString('en-IN')}**\n• Total Income: **₹${totalInc.toLocaleString('en-IN')}**\n• Net Balance: **₹${(totalInc - totalExp).toLocaleString('en-IN')}**`,
+    };
+  }
+
+  if (/\b(alarms?)\b/.test(s) && /\b(dikhao|batao|list|show|mere|kab)\b/.test(s)) {
+    const activeAlarms = (context?.alarms || []).filter((a) => a.enabled);
+    if (activeAlarms.length === 0) {
+      return {
+        kind: 'info',
+        reply: 'Offline mode: Abhi koi active alarm nahi hai. Bolkar set karein: *"subah 6 baje ka alarm lagao"*',
+      };
+    }
+    const list = activeAlarms
+      .slice(0, 6)
+      .map((a, i) => `${i + 1}. ${a.timeHHMM || 'Scheduled'} — ${a.label}`)
+      .join('\n');
+    return {
+      kind: 'info',
+      reply: `Offline mode — Active Alarms:\n${list}`,
+    };
+  }
+
+  // 15) Offline Safe Calculator
+  const mathAns = evaluateSafeArithmetic(raw);
+  if (mathAns !== null) {
+    return {
+      kind: 'info',
+      reply: `Offline Calculator: **${mathAns.toLocaleString('en-IN')}**`,
+    };
+  }
+
+  // 16) Offline Greeting & Capabilities Help
+  if (
+    /^(hi|hii+|hello|hey|namaste|salam|assalam|good morning|good evening|jarvis|kya hal|kaise ho|help|offline.*)$/i.test(
+      s
+    ) ||
+    /\b(offline me kya|bina net|kya kar sakte)\b/.test(s)
+  ) {
+    const who = context?.userName ? `, ${context.userName}` : '';
+    return {
+      kind: 'info',
+      reply: `Ji${who}! Abhi internet band hai, lekin **Jarvis Offline Mode** me ye sab turant chalega:\n• **Voice & PIN Lock** (on-device voice match)\n• **Hisab & Udhaar** (e.g. *"500 kharch chai"*, *"Rahul ko 2000 udhaar diya"*)\n• **Tasks, Notes & Memory** (*"task add karo..."*, *"note save karo..."*)\n• **Alarms, Timers, Torch, Time/Date, Calculator** (*"18% of 2500"*)\n• **Tools & AI Studio (Offline Templates)** — Pocket Tools, Namaz/Qibla, Games, SOS, Password Vault sab offline khulenge!`,
+    };
+  }
+
   return null;
 }
+

@@ -24,18 +24,9 @@ if (import.meta.env.DEV && 'serviceWorker' in navigator) {
       }
     })
     .catch(() => {});
-  if (typeof caches !== 'undefined') {
-    caches
-      .keys()
-      .then((keys) => {
-        for (const key of keys) {
-          if (key.includes('workbox-precache')) {
-            caches.delete(key).catch(() => {});
-          }
-        }
-      })
-      .catch(() => {});
-  }
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/offline-sw.js', { scope: '/' }).catch(() => {});
+  });
 } else if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(() => {});

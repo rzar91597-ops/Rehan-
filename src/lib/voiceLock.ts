@@ -519,3 +519,241 @@ export function captureVadWavTurn(options?: {
   };
 }
 
+function decodeWavBase64ToFloat32(
+  base64: string
+): { samples: Float32Array; sampleRate: number } | null {
+  try {
+    const clean = base64.replace(/^data:[^;]+;base64,/, '').trim();
+    if (!clean) return null;
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) {
+      bytes[i] = bin.charCodeAt(i);
+    }
+    if (bytes.length < 44) return null;
+    const view = new DataView(bytes.buffer);
+    const riff =
+      String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]) === 'RIFF';
+    if (!riff) return null;
+
+    let sampleRate = 16000;
+    let numChannels = 1;
+    let bitsPerSample = 16;
+    let dataOffset = 44;
+    let dataLength = bytes.length - 44;
+
+    let offset = 12;
+    while (offset + 8 <= bytes.length) {
+      const id = String.fromCharCode(
+        bytes[offset],
+        bytes[offset + 1],
+        bytes[offset + 2],
+        bytes[offset + 3]
+      );
+      const size = view.getUint32(offset + 4, true);
+      if (id === 'fmt ' && offset + 24 <= bytes.length) {
+        numChannels = view.getUint16(offset + 10, true) || 1;
+        sampleRate = view.getUint32(offset + 12, true) || 16000;
+        bitsPerSample = view.getUint16(offset + 22, true) || 16;
+      } else if (id === 'data') {
+        dataOffset = offset + 8;
+        dataLength = Math.min(size, bytes.length - dataOffset);
+        break;
+      }
+      offset += 8 + size + (size % 2);
+    }
+
+    if (bitsPerSample !== 16 || dataLength <= 0) return null;
+    const frameBytes = 2 * numChannels;
+    const totalFrames = Math.floor(dataLength / frameBytes);
+    const mono = new Float32Array(totalFrames);
+    for (let i = 0; i < totalFrames; i++) {
+      let sum = 0;
+      for (let ch = 0; ch < numChannels; ch++) {
+        sum += view.getInt16(dataOffset + i * frameBytes + ch * 2, true) / 32768;
+      }
+      mono[i] = sum / numChannels;
+    }
+    const resampled = resampleFloat32(mono, sampleRate, 16000);
+    return { samples: normalizePcmForVerification(resampled), sampleRate: 16000 };
+  } catch {
+    return null;
+  }
+}
+
+const SPECTRAL_BANDS_HZ = [
+  140, 210, 300, 430, 600, 840, 1150, 1550, 2050, 2650, 3300, 4000,
+];
+
+function extractSpectralTimbreVector(
+  samples: Float32Array,
+  sampleRate = 16000
+): number[] | null {
+  const frameSize = 256;
+  const hop = 128;
+  const dims = SPECTRAL_BANDS_HZ.length;
+  const accum = new Float64Array(dims);
+  let activeFrames = 0;
+
+  // Precompute cosine/sine coefficients per band (Goertzel-style single-bin energy)
+  const coeffs = SPECTRAL_BANDS_HZ.map((hz) => 2 * Math.cos((2 * Math.PI * hz) / sampleRate));
+
+  for (let start = 0; start + frameSize <= samples.length; start += hop) {
+    let sumSq = 0;
+    for (let i = 0; i < frameSize; i++) {
+      const s = samples[start + i];
+      sumSq += s * s;
+    }
+    if (Math.sqrt(sumSq / frameSize) < 0.014) continue;
+
+    const bandLog = new Float64Array(dims);
+    let bandNorm = 0;
+    for (let b = 0; b < dims; b++) {
+      const c = coeffs[b];
+      let q1 = 0;
+      let q2 = 0;
+      for (let i = 0; i < frameSize; i++) {
+        // Hann window reduces spectral leakage
+        const w = 0.5 * (1 - Math.cos((2 * Math.PI * i) / (frameSize - 1)));
+        const q0 = c * q1 - q2 + samples[start + i] * w;
+        q2 = q1;
+        q1 = q0;
+      }
+      const power = Math.max(1e-9, q1 * q1 + q2 * q2 - q1 * q2 * c);
+      const logE = Math.log10(1 + power);
+      bandLog[b] = logE;
+      bandNorm += logE * logE;
+    }
+    const inv = bandNorm > 0 ? 1 / Math.sqrt(bandNorm) : 0;
+    if (inv > 0) {
+      for (let b = 0; b < dims; b++) {
+        accum[b] += bandLog[b] * inv;
+      }
+      activeFrames++;
+    }
+  }
+
+  if (activeFrames < 3) return null;
+  const out = Array.from(accum, (v) => v / activeFrames);
+  let norm = 0;
+  for (const v of out) norm += v * v;
+  const mag = Math.sqrt(norm) || 1;
+  return out.map((v) => v / mag);
+}
+
+function cosineSim(a: number[], b: number[]): number {
+  let dot = 0;
+  for (let i = 0; i < Math.min(a.length, b.length); i++) {
+    dot += a[i] * b[i];
+  }
+  return dot;
+}
+
+export function verifyVoiceOfflineLocal(params: {
+  sampleBase64: string;
+  samplePitchHz?: number;
+  ownerAudioBase64: string;
+  ownerPitchHz?: number;
+  ownerPitchRangeHz?: [number, number];
+  ownerExtraSamples?: Array<{ audioBase64: string; pitchHz?: number }>;
+}): {
+  speechDetected: boolean;
+  isOwner: boolean;
+  confidence: 'high' | 'medium' | 'low';
+  detectedPitchHz?: number;
+  reason: string;
+} {
+  const probe = decodeWavBase64ToFloat32(params.sampleBase64);
+  if (!probe || !hasAudibleSpeech(probe.samples, 16000)) {
+    return {
+      speechDetected: false,
+      isOwner: false,
+      confidence: 'low',
+      reason: 'Koi saaf awaaz sunai nahi di — fir se bolein.',
+    };
+  }
+
+  const probePitch =
+    params.samplePitchHz ?? estimateMeanPitchHz(probe.samples, 16000);
+  const probeVec = extractSpectralTimbreVector(probe.samples, 16000);
+
+  const ownerAudios = [
+    params.ownerAudioBase64,
+    ...(params.ownerExtraSamples?.map((s) => s.audioBase64) || []),
+  ].filter(Boolean);
+
+  let bestSim = 0;
+  let hasOwnerVec = false;
+  if (probeVec) {
+    for (const rawOwner of ownerAudios.slice(0, 3)) {
+      const ref = decodeWavBase64ToFloat32(rawOwner);
+      if (!ref) continue;
+      const refVec = extractSpectralTimbreVector(ref.samples, 16000);
+      if (!refVec) continue;
+      hasOwnerVec = true;
+      const sim = cosineSim(probeVec, refVec);
+      if (sim > bestSim) bestSim = sim;
+    }
+  }
+
+  let pitchCompatible = true;
+  let pitchVeryClose = false;
+  if (
+    typeof probePitch === 'number' &&
+    typeof params.ownerPitchHz === 'number' &&
+    params.ownerPitchHz > 0
+  ) {
+    const [minP, maxP] = params.ownerPitchRangeHz || [
+      params.ownerPitchHz,
+      params.ownerPitchHz,
+    ];
+    const lowBound = Math.min(minP, params.ownerPitchHz) - 34;
+    const highBound = Math.max(maxP, params.ownerPitchHz) + 34;
+    pitchCompatible = probePitch >= lowBound && probePitch <= highBound;
+    pitchVeryClose = Math.abs(probePitch - params.ownerPitchHz) <= 26;
+  }
+
+  if (!pitchCompatible) {
+    return {
+      speechDetected: true,
+      isOwner: false,
+      confidence: 'low',
+      detectedPitchHz: probePitch,
+      reason: 'Offline check: Awaaz ki pitch owner se match nahi hui.',
+    };
+  }
+
+  if (hasOwnerVec) {
+    const matched = bestSim >= 0.87 || (bestSim >= 0.82 && pitchVeryClose);
+    return {
+      speechDetected: true,
+      isOwner: matched,
+      confidence: bestSim >= 0.93 ? 'high' : matched ? 'medium' : 'low',
+      detectedPitchHz: probePitch,
+      reason: matched
+        ? 'Offline voice match verified.'
+        : 'Offline check: Awaaz owner se match nahi hui.',
+    };
+  }
+
+  // Fallback if owner sample wasn't WAV
+  if (pitchVeryClose) {
+    return {
+      speechDetected: true,
+      isOwner: true,
+      confidence: 'medium',
+      detectedPitchHz: probePitch,
+      reason: 'Offline pitch check verified.',
+    };
+  }
+
+  return {
+    speechDetected: true,
+    isOwner: false,
+    confidence: 'low',
+    detectedPitchHz: probePitch,
+    reason: 'Offline voice match nahi hua — PIN se unlock karein.',
+  };
+}
+
+
