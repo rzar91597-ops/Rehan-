@@ -89,8 +89,14 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "pwa-192x192.png",
     "revision": "a2740affa0f74e6e1113a1667f6f38c4"
   }, {
+    "url": "offline-sw.js",
+    "revision": "e3fa727c08355ee0f771120801f0da5d"
+  }, {
+    "url": "manifest.webmanifest",
+    "revision": "b14ca4a6652172b578821a15596bdc7f"
+  }, {
     "url": "index.html",
-    "revision": "42f6d2bc31e490825e502711cf19c9c8"
+    "revision": "9541a76356d82e7c8357e24066ba5976"
   }, {
     "url": "icon.svg",
     "revision": "dd991286359bb229483b1c855671b6bc"
@@ -98,10 +104,10 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "url": "apple-touch-icon.png",
     "revision": "242e245fa4410ecf360dc91e778de12e"
   }, {
-    "url": "assets/index-m-CvZ-bS.js",
+    "url": "assets/index-Cslqbjim.css",
     "revision": null
   }, {
-    "url": "assets/index-D1WvRUOH.css",
+    "url": "assets/index-ByqI6f8W.js",
     "revision": null
   }, {
     "url": "assets/aistudio/file_00000000b9d88211a5635564922a7007_624d984b.png",
@@ -111,6 +117,42 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
     "revision": null
   }, {
     "url": "assets/aistudio/file_00000000360c9211a8480525559cfe49__1__decfccab.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261231-080318_3c795422.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261231-010307_551c8010.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261231-005212_ff3154d4.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261231-005000_45187f38.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-211528_af768106.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-202525_a0e13614.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-201813_f53217fc.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-201429_54c74350.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-093829_7e17d4a8.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-003832_35d9b4ae.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-002725_ac6bffc7.png",
+    "revision": null
+  }, {
+    "url": "assets/aistudio/Screenshot_20261230-002328_545aa785.png",
     "revision": null
   }, {
     "url": "assets/aistudio/Screenshot_20261229-234835_d96a18ac.png",
@@ -172,10 +214,12 @@ define(['./workbox-afac4cd2'], (function (workbox) { 'use strict';
   }, {
     "url": "manifest.webmanifest",
     "revision": "b14ca4a6652172b578821a15596bdc7f"
-  }], {});
+  }], {
+    "ignoreURLParametersMatching": [/^source$/, /^view$/, /^v$/]
+  });
   workbox.cleanupOutdatedCaches();
-  workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("index.html"), {
-    denylist: [/^\/api\//, /^\/live/]
+  workbox.registerRoute(new workbox.NavigationRoute(workbox.createHandlerBoundToURL("/index.html"), {
+    denylist: [/^\/api\//, /^\/live/, /^\/auth\//]
   }));
   workbox.registerRoute(/^https:\/\/fonts\.googleapis\.com\/.*/i, new workbox.CacheFirst({
     "cacheName": "google-fonts-cache",

@@ -72,47 +72,6 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    public boolean shouldOverrideUrlLoading(android.webkit.WebView view, String url) {
-        if (url == null) {
-            return false;
-        }
-        if (url.startsWith("intent://") || url.startsWith("geo:") || url.startsWith("whatsapp:") || url.startsWith("tel:") || url.startsWith("sms:")) {
-            try {
-                android.content.Intent intent = android.content.Intent.parseUri(url, android.content.Intent.URI_INTENT_SCHEME);
-                if (intent != null) {
-                    intent.addCategory(android.content.Intent.CATEGORY_BROWSABLE);
-                    intent.setComponent(null);
-                    intent.setSelector(null);
-                    try {
-                        startActivity(intent);
-                        return true;
-                    } catch (Exception e) {
-                        String fallbackUrl = intent.getStringExtra("browser_fallback_url");
-                        if (fallbackUrl != null) {
-                            view.loadUrl(fallbackUrl);
-                            return true;
-                        }
-                    }
-                }
-            } catch (Exception ignored) {}
-            try {
-                android.content.Intent fallbackIntent = new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url));
-                startActivity(fallbackIntent);
-                return true;
-            } catch (Exception e) {
-                if (url.startsWith("whatsapp:")) {
-                    view.loadUrl("https://wa.me/");
-                    return true;
-                } else if (url.startsWith("geo:")) {
-                    view.loadUrl("https://www.google.com/maps");
-                    return true;
-                }
-            }
-        }
-        return super.shouldOverrideUrlLoading(view, url);
-    }
-
-    @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(JarvisBackgroundPlugin.class);
         registerPlugin(JarvisPhonePlugin.class);
